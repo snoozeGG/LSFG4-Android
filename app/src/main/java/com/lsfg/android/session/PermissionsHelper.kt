@@ -9,6 +9,13 @@ object PermissionsHelper {
 
     fun canDrawOverlays(ctx: Context): Boolean = Settings.canDrawOverlays(ctx)
 
+    /** False in builds that leave the accessibility service out. */
+    fun hasAccessibilityService(ctx: Context): Boolean = runCatching {
+        ctx.packageManager.getServiceInfo(
+            android.content.ComponentName(ctx, LsfgAccessibilityService::class.java), 0,
+        )
+    }.isSuccess
+
     fun isAccessibilityServiceEnabled(ctx: Context): Boolean {
         val expected = "${ctx.packageName}/${LsfgAccessibilityService::class.java.name}"
         val setting = Settings.Secure.getString(

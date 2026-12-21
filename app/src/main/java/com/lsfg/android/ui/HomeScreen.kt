@@ -258,17 +258,19 @@ fun HomeScreen(nav: NavHostController) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconChip(
-                icon = Icons.Filled.Accessibility,
-                tint = if (a11yEnabled) LsfgStatusGood else LsfgStatusWarn,
-                onClick = {
-                    ctx.startActivity(
-                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                },
-            )
-            Spacer(Modifier.size(8.dp))
+            if (PermissionsHelper.hasAccessibilityService(ctx)) {
+                IconChip(
+                    icon = Icons.Filled.Accessibility,
+                    tint = if (a11yEnabled) LsfgStatusGood else LsfgStatusWarn,
+                    onClick = {
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                )
+                Spacer(Modifier.size(8.dp))
+            }
             IconChip(
                 icon = Icons.Filled.BugReport,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,

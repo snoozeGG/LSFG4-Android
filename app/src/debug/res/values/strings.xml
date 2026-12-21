@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LSFG 4 Dev</string>
+    <string name="automatic_overlay_a11y_required">Automatic overlay isn\'t available in this test build. Start sessions from the home screen instead.</string>
 </resources>

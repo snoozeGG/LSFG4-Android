@@ -145,17 +145,19 @@ fun AutomaticOverlayScreen(nav: NavHostController) {
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                LsfgSecondaryButton(
-                    text = stringResource(R.string.automatic_overlay_a11y_action),
-                    onClick = {
-                        ctx.startActivity(
-                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (PermissionsHelper.hasAccessibilityService(ctx)) {
+                    Spacer(Modifier.height(12.dp))
+                    LsfgSecondaryButton(
+                        text = stringResource(R.string.automatic_overlay_a11y_action),
+                        onClick = {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
         }
