@@ -360,8 +360,18 @@ class SettingsDrawerOverlay(
             bypassListener?.onBypassChanged(!it)
         })
 
+        if (DllReport.load(File(ctx.filesDir, "spirv"))?.lsfg40Translated == true) {
+            frameGenSection.addView(switchRow(
+                label = "LSFG 4 (experimental)",
+                initial = initial.lsfg4Enabled,
+            ) {
+                Log.i(TAG, "live: lsfg4=$it")
+                prefs.setLsfg4Enabled(it)
+                liveParamsListener?.onParamsChanged()
+            })
+        }
         frameGenSection.addView(switchRow(
-            label = "Performance mode",
+            label = "Performance mode (3.1)",
             initial = initial.performanceMode,
         ) {
             Log.i(TAG, "live: performance=$it")

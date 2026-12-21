@@ -105,6 +105,9 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // Installs next to the original app instead of replacing it.
+            applicationIdSuffix = ".lsfg4"
+            versionNameSuffix = "-lsfg4-dev1"
         }
     }
 

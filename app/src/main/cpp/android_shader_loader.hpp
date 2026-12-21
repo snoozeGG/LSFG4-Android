@@ -20,7 +20,7 @@ constexpr int kErrUnexpectedFormat = -5;
 //   - <cacheDir>/<resId>.spv          DXBC (255..302) translated DXBC→SPIR-V via dxvk
 //   - <cacheDir>/fp16/<resId>.spv     FP16 SPIR-V (304..351) verbatim from DLL
 //   - <cacheDir>/fp32/<resId>.spv     FP32 SPIR-V (353..400) verbatim from DLL
-//   - <cacheDir>/lsfg40/<resId>.spv   LSFG 4 DXBC (401..432) translated; not used by an engine yet
+//   - <cacheDir>/lsfg40/<resId>.spv   LSFG 4 DXBC (401..432) translated
 //   - <cacheDir>/report.txt           What the DLL contains, see lossless_dll_report.hpp
 // Both SPIR-V caches are best-effort: if any blob is missing or has the wrong
 // magic the cache is skipped without failing the DXBC extraction. The FP32
@@ -37,6 +37,7 @@ enum class ShaderCache {
     Dxbc,       // <cacheDir>/<id>.spv         (DXBC translated by dxvk)
     Fp16Spirv,  // <cacheDir>/fp16/<id>.spv    (precompiled FP16 SPIR-V)
     Fp32Spirv,  // <cacheDir>/fp32/<id>.spv    (precompiled FP32 SPIR-V)
+    Lsfg40,     // <cacheDir>/lsfg40/<id>.spv  (LSFG 4, DXBC translated by dxvk)
 };
 
 // Reads a cached SPIR-V file back from disk. Returns an empty vector on
@@ -77,5 +78,8 @@ uint32_t shader_name_to_resource_id_fp32_spirv(const std::string &name);
 // the DLL uses Logical GLSL450 with no VMM — verified across the entire
 // range in _analysis/*.dis and _analysis/fp32/).
 bool fp32_spirv_shaders_available(const std::string &cacheDir);
+
+// True when all 32 LSFG 4 shaders are cached.
+bool lsfg40_shaders_available(const std::string &cacheDir);
 
 } // namespace lsfg_android

@@ -86,6 +86,8 @@
     <string name="param_multiplier_desc">Number of frames produced per real frame. 2 = one interpolated frame between each pair. 3–4 recommended on mobile.</string>
     <string name="param_flow_scale">Flow scale</string>
     <string name="param_flow_scale_desc">Internal motion estimation resolution. Lower = faster but less accurate.</string>
+    <string name="param_lsfg4">LSFG 4 (experimental)</string>
+    <string name="param_lsfg4_desc">Newer model. At 2× it needs more GPU power than LSFG 3.1. If it can\'t start on this device, LSFG 3.1 is used. Performance mode and FP16 don\'t apply to it.</string>
     <string name="param_performance_mode">Performance mode (LSFG 3.1P)</string>
     <string name="param_performance_mode_desc">Use the faster, lower-quality shader variant. Recommended on mid-range GPUs.</string>
     <string name="param_hdr">HDR mode</string>

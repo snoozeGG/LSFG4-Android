@@ -71,7 +71,7 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_lsfg_android_session_NativeBridge_initContext(
         JNIEnv *env, jobject /*thiz*/,
         jstring cacheDir, jint width, jint height,
-        jint multiplier, jfloat flowScale,
+        jint multiplier, jfloat flowScale, jboolean lsfg4,
         jboolean performance, jboolean hdr,
         jboolean antiArtifacts, jboolean framegenFp16,
         jboolean npuPostProcessing, jint npuPreset,
@@ -103,6 +103,7 @@ Java_com_lsfg_android_session_NativeBridge_initContext(
         .height = static_cast<uint32_t>(height),
         .multiplier = static_cast<int>(multiplier),
         .flowScale = static_cast<float>(flowScale),
+        .lsfg4 = lsfg4 == JNI_TRUE,
         .performance = performance == JNI_TRUE,
         .hdr = hdr == JNI_TRUE,
         .antiArtifacts = antiArtifacts == JNI_TRUE,
@@ -133,6 +134,11 @@ Java_com_lsfg_android_session_NativeBridge_initContext(
         .queueDepth = static_cast<int>(queueDepth),
     };
     return lsfg_android::initRenderLoop(cache.c_str(), cfg);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_lsfg_android_session_NativeBridge_getActiveModel(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return lsfg_android::getActiveModel();
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

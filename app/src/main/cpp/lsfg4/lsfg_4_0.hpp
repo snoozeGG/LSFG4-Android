@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+// LSFG 4 session on Android. Same shape as LSFG_3_1's public API, for one context.
+
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include <vulkan/vulkan_core.h>
+
+struct AHardwareBuffer;
+
+namespace LSFG_4_0 {
+
+// Creates the device, imports the buffers and builds the graph. The loader is called
+// with "401" to "432". Throws std::exception; call finalize() afterwards in any case.
+void initialize(uint64_t deviceUUID, bool isHdr, float flowScale,
+                const std::function<std::vector<uint8_t>(const std::string &)> &loader,
+                AHardwareBuffer *in0, AHardwareBuffer *in1,
+                const std::vector<AHardwareBuffer *> &outputs,
+                VkExtent2D extent, VkFormat format);
+
+// Generates every output from the newest real frame, alternating in0 and in1.
+void present();
+void waitIdle();
+void finalize();
+
+} // namespace LSFG_4_0

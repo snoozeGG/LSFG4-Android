@@ -77,6 +77,8 @@ add_library(lsfg-android SHARED
     lsfg_jni.cpp
     android_shader_loader.cpp
     lossless_dll_report.cpp
+    lsfg4/graph.cpp
+    lsfg4/lsfg_4_0.cpp
     android_vk_probe.cpp
     android_vk_session.cpp
     ahb_image_bridge.cpp

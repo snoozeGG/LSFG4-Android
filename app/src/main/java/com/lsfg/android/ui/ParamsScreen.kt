@@ -62,6 +62,7 @@ import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.OverlayMode
 import com.lsfg.android.session.AutoOverlayController
+import com.lsfg.android.session.DllReport
 import com.lsfg.android.session.NativeBridge
 import com.lsfg.android.ui.components.IconBadge
 import com.lsfg.android.ui.components.LsfgCard
@@ -87,6 +88,9 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
     val fp16Available = remember {
         val cacheDir = java.io.File(ctx.filesDir, "spirv").absolutePath
         runCatching { NativeBridge.isFramegenFp16Supported(cacheDir) }.getOrDefault(false)
+    }
+    val lsfg4Available = remember {
+        DllReport.load(java.io.File(ctx.filesDir, "spirv"))?.lsfg40Translated == true
     }
 
     Column(
@@ -151,6 +155,19 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
 
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (lsfg4Available) {
+                ToggleRow(
+                    icon = Icons.Filled.AutoFixHigh,
+                    title = stringResource(R.string.param_lsfg4),
+                    description = stringResource(R.string.param_lsfg4_desc),
+                    checked = state.lsfg4Enabled,
+                    onCheckedChange = {
+                        prefs.setLsfg4Enabled(it)
+                        refreshConfigState(prefs)
+                    },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
             ToggleRow(
                 icon = Icons.Filled.Speed,
                 title = stringResource(R.string.param_performance_mode),

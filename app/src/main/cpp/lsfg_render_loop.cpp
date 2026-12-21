@@ -10,6 +10,7 @@
 
 #include "lsfg_3_1.hpp"
 #include "lsfg_3_1p.hpp"
+#include "lsfg4/lsfg_4_0.hpp"
 
 #include <volk.h>
 
@@ -83,6 +84,8 @@ struct State {
     std::mutex mu;
     bool initialized = false;
     bool performanceMode = false;
+    bool lsfg4 = false;           // LSFG 4 is running, framegenCtxId is a placeholder
+    std::atomic<int> activeModel{0};
     bool framegenInitOk = false;  // tracks whether LSFG_3_1::initialize succeeded
     bool framegenFp16 = false;    // load IDs 304..351 (FP16 SPIR-V) instead of 255..302 (DXBC->SPIR-V)
     bool hdr = false;
@@ -1444,6 +1447,35 @@ bool initFramegen(const char *cacheDir) {
     }
 }
 
+// Starts LSFG 4 on the already allocated buffers. On failure everything it created is
+// released and the caller continues with LSFG 3.1.
+bool initLsfg4(const char *cacheDir) {
+    const std::string cache(cacheDir ? cacheDir : "");
+    if (!lsfg40_shaders_available(cache)) {
+        LOGE("LSFG 4 requested but its shaders are not in the cache — using LSFG 3.1");
+        return false;
+    }
+    std::vector<AHardwareBuffer*> outAhbs;
+    for (auto &o : g.outputs) outAhbs.push_back(o.ahb);
+    const auto started = State::Clock::now();
+    try {
+        LSFG_4_0::initialize(g.vk.deviceUuid, g.hdr, g.flowScale,
+            [cache](const std::string &name) {
+                return load_cached_spirv(cache, static_cast<uint32_t>(std::stoul(name)),
+                                         ShaderCache::Lsfg40);
+            },
+            g.inSlot[0].ahb, g.inSlot[1].ahb, outAhbs,
+            g.inSlot[0].extent, g.inSlot[0].format);
+    } catch (const std::exception &e) {
+        LOGE("LSFG 4 could not start: %s — using LSFG 3.1", e.what());
+        LSFG_4_0::finalize();
+        return false;
+    }
+    LOGI("LSFG 4 started in %lld ms", static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(State::Clock::now() - started).count()));
+    return true;
+}
+
 bool createFramegenContext() {
     // Pass AHardwareBuffer pointers to framegen's Android variant. Framegen
     // imports them in its own VkDevice and shares pixel storage with us via
@@ -1945,7 +1977,9 @@ void workerThread() {
             // No semaphores in this minimal path — synchronous via queue idle.
             std::vector<int> outSems;  // empty
             try {
-                if (g.performanceMode)
+                if (g.lsfg4)
+                    LSFG_4_0::present();
+                else if (g.performanceMode)
                     LSFG_3_1P::presentContext(g.framegenCtxId, /*inSem*/ -1, outSems);
                 else
                     LSFG_3_1::presentContext(g.framegenCtxId, /*inSem*/ -1, outSems);
@@ -1975,8 +2009,9 @@ void workerThread() {
             // output AHB for the blit. Framegen and our session use different
             // VkDevices, so vkDeviceWaitIdle on either is necessary — without
             // an explicit shared semaphore this is the only correct sync.
-            if (g.performanceMode) LSFG_3_1P::waitIdle();
-            else                   LSFG_3_1::waitIdle();
+            if (g.lsfg4)                LSFG_4_0::waitIdle();
+            else if (g.performanceMode) LSFG_3_1P::waitIdle();
+            else                        LSFG_3_1::waitIdle();
             // PROFILE: cross-device sync complete; outputs ready to read.
             const auto tWaitIdleDone = State::Clock::now();
 
@@ -2391,8 +2426,11 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
         }
     }
 
-    g.framegenInitOk = initFramegen(cacheDir);
-    if (g.framegenInitOk) {
+    g.lsfg4 = cfg.lsfg4 && initLsfg4(cacheDir);
+    g.framegenInitOk = !g.lsfg4 && initFramegen(cacheDir);
+    if (g.lsfg4) {
+        g.framegenCtxId = 0;
+    } else if (g.framegenInitOk) {
         if (!createFramegenContext()) {
             LOGE("createFramegenContext failed — running in capture-only mode (counter will stay at 0)");
             g.framegenCtxId = -1;
@@ -2400,6 +2438,8 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     } else {
         g.framegenCtxId = -1;
     }
+    g.activeModel.store(g.framegenCtxId < 0 ? 0 : g.lsfg4 ? 40 : g.performanceMode ? 32 : 31,
+                        std::memory_order_relaxed);
 
     g.initialized = true;
 
@@ -2413,9 +2453,9 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     // ImageReader). Creating the swapchain before that point races against
     // ANativeWindow's single-producer rule. The first blitOutputToWindow
     // call after LSFG mode is live builds it lazily.
-    LOGW("Render loop initialised: capture=%ux%u render=%ux%u totalMult=%dx (gen=%d extra) flowScale=%.2f(internal=%.2f) hdr=%d perf=%d npu=%d cpu=%d gpu=%d ctxId=%d",
+    LOGW("Render loop initialised: capture=%ux%u render=%ux%u totalMult=%dx (gen=%d extra) flowScale=%.2f(internal=%.2f) model=%d hdr=%d perf=%d npu=%d cpu=%d gpu=%d ctxId=%d",
          cfg.width, cfg.height, renderW, renderH, totalMult, g.multiplier,
-         userFlow, g.flowScale,
+         userFlow, g.flowScale, g.activeModel.load(std::memory_order_relaxed),
          (int)g.hdr, (int)g.performanceMode, (int)g.npuPostProcessing,
          (int)g.cpuPostProcessing, (int)g.gpuPostProcessing, g.framegenCtxId);
     // Tell the caller whether framegen is actually running. If not, Kotlin
@@ -2423,6 +2463,8 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     // through a dead LSFG context.
     return (g.framegenCtxId >= 0) ? kOk : kRenderLoopFramegenDisabled;
 }
+
+int getActiveModel() { return g.activeModel.load(std::memory_order_relaxed); }
 
 void setOutputSurface(ANativeWindow *win, uint32_t w, uint32_t h) {
     std::lock_guard<std::mutex> lock(g.mu);
@@ -2561,6 +2603,12 @@ void shutdownRenderLoop() {
         for (const auto &pendingFrame : g.pending) AHardwareBuffer_release(pendingFrame.ahb);
         g.pending.clear();
 
+        g.activeModel.store(0, std::memory_order_relaxed);
+        if (g.lsfg4) {
+            LSFG_4_0::finalize();
+            g.lsfg4 = false;
+            g.framegenCtxId = -1;
+        }
         if (g.framegenCtxId >= 0) {
             try {
                 if (g.performanceMode) LSFG_3_1P::deleteContext(g.framegenCtxId);

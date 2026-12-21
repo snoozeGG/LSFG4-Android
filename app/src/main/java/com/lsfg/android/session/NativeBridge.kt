@@ -62,6 +62,7 @@ object NativeBridge {
         height: Int,
         multiplier: Int,
         flowScale: Float,
+        lsfg4: Boolean,
         performance: Boolean,
         hdr: Boolean,
         antiArtifacts: Boolean,
@@ -91,6 +92,12 @@ object NativeBridge {
         vsyncSlackMs: Float,
         queueDepth: Int,
     ): Int
+
+    /**
+     * The model that is really running: 0 none, 31 LSFG 3.1, 32 LSFG 3.1 performance, 40 LSFG 4.
+     * Differs from the setting when LSFG 4 could not start and the session fell back.
+     */
+    external fun getActiveModel(): Int
 
     /** True only when NNAPI reports a dedicated accelerator device, not CPU/GPU fallback. */
     external fun isNpuAvailable(): Boolean

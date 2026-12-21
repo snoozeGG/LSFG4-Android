@@ -40,7 +40,8 @@ struct RenderLoopConfig {
     uint32_t height;
     int multiplier;       // generationCount passed to LSFG: total = capture * multiplier
     float flowScale;      // 0.25 .. 1.0
-    bool performance;     // selects LSFG_3_1P vs LSFG_3_1
+    bool lsfg4;           // LSFG 4 instead of 3.1; falls back to 3.1 when it cannot start
+    bool performance;     // selects LSFG_3_1P vs LSFG_3_1; ignored by LSFG 4
     bool hdr;
     bool antiArtifacts;
     // Use the precompiled SPIR-V FP16 shader variants (Lossless.dll resource
@@ -172,5 +173,8 @@ void reportShizukuTiming(int64_t timestampNs,
 
 double getAverageQueueMs();
 double getAverageLatencyMs();
+
+// The model that is really running: 0 none, 31 LSFG 3.1, 32 LSFG 3.1 performance, 40 LSFG 4.
+int getActiveModel();
 
 } // namespace lsfg_android

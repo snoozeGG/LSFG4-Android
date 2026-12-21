@@ -389,6 +389,7 @@ class LsfgForegroundService : Service() {
                         height = h,
                         multiplier = cfg.multiplier,
                         flowScale = cfg.flowScale,
+                        lsfg4 = cfg.lsfg4Enabled,
                         performance = cfg.performanceMode,
                         hdr = cfg.hdrMode,
                         antiArtifacts = cfg.antiArtifacts,
@@ -422,6 +423,7 @@ class LsfgForegroundService : Service() {
                     LsfgLog.w(TAG, "initContext threw", e)
                     -1
                 }
+                warnIfLsfg4FellBack(cfg.lsfg4Enabled, rc)
                 when {
                     rc == 0 -> {
                         // Framegen active: the ImageReader path is already running;
@@ -701,6 +703,7 @@ class LsfgForegroundService : Service() {
                         height = targetH,
                         multiplier = cfg.multiplier,
                         flowScale = cfg.flowScale,
+                        lsfg4 = cfg.lsfg4Enabled,
                         performance = cfg.performanceMode,
                         hdr = cfg.hdrMode,
                         antiArtifacts = cfg.antiArtifacts,
@@ -731,6 +734,7 @@ class LsfgForegroundService : Service() {
                         queueDepth = pacing.queueDepth,
                     )
                 }.getOrElse { -1 }
+                warnIfLsfg4FellBack(cfg.lsfg4Enabled, rc)
                 if (rc == 0 || rc > 0) {
                     lsfgContextActive = true
                     // CRITICAL: destroyContext() above released the native ANativeWindow
@@ -791,6 +795,18 @@ class LsfgForegroundService : Service() {
      * EXTRA_BENCHMARK_REQUESTED. Idempotent — flips [benchmarkStarted] so
      * subsequent reinit completions don't re-trigger the controller.
      */
+    /** LSFG 4 falls back to 3.1 on its own; say so instead of letting the setting mislead. */
+    private fun warnIfLsfg4FellBack(requested: Boolean, rc: Int) {
+        val model = runCatching { NativeBridge.getActiveModel() }.getOrDefault(0)
+        LsfgLog.i(TAG, "Active LSFG model=$model (LSFG 4 requested=$requested, rc=$rc)")
+        if (!requested || rc != 0 || model == 40) return
+        mainHandler.post {
+            android.widget.Toast.makeText(
+                this, "LSFG 4 couldn't start. Using LSFG 3.1.", android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
     private fun maybeStartBenchmark() {
         if (!benchmarkRequested || benchmarkStarted) return
         if (shuttingDown) return

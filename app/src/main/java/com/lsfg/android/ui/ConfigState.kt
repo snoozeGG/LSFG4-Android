@@ -33,6 +33,7 @@ private val shared: MutableStateFlow<LsfgConfig> = MutableStateFlow(
         hdrMode = false,
         antiArtifacts = false,
         framegenFp16 = false,
+        lsfg4Enabled = false,
         targetPackage = null,
         captureSource = CaptureSource.MEDIA_PROJECTION,
         legalAccepted = false,

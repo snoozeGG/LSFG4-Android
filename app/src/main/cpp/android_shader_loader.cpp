@@ -429,8 +429,7 @@ int extract_dll_to_spirv(const std::string &dllPath, const std::string &cacheDir
         ++translated;
     }
 
-    // LSFG 4: translate and cache so import and driver acceptance can be checked on
-    // their own. Nothing loads these yet. Never fails an LSFG 3.1 import.
+    // LSFG 4 is optional: a failure here never fails an LSFG 3.1 import.
     if (report.lsfg40Dxbc == kLsfg40Dxbc.count() &&
             (mkdir(lsfg40Dir.c_str(), 0700) == 0 || errno == EEXIST)) {
         for (uint32_t id = kLsfg40Dxbc.first; id <= kLsfg40Dxbc.last; ++id) {
@@ -441,7 +440,7 @@ int extract_dll_to_spirv(const std::string &dllPath, const std::string &cacheDir
                 ++report.lsfg40Translated;
             }
         }
-        LOGI("LSFG 4 shaders translated: %u/%u (engine not implemented)",
+        LOGI("LSFG 4 shaders translated: %u/%u",
              report.lsfg40Translated, kLsfg40Dxbc.count());
     }
     const std::string reportText = serialize_report(report);
@@ -553,6 +552,9 @@ std::vector<uint8_t> load_cached_spirv(const std::string &cacheDir, uint32_t res
         case ShaderCache::Fp32Spirv:
             std::snprintf(path, sizeof(path), "%s/fp32/%u.spv", cacheDir.c_str(), resId);
             break;
+        case ShaderCache::Lsfg40:
+            std::snprintf(path, sizeof(path), "%s/lsfg40/%u.spv", cacheDir.c_str(), resId);
+            break;
         case ShaderCache::Dxbc:
         default:
             std::snprintf(path, sizeof(path), "%s/%u.spv", cacheDir.c_str(), resId);
@@ -566,7 +568,9 @@ std::vector<uint8_t> load_cached_spirv(const std::string &cacheDir, uint32_t res
     f.seekg(0, std::ios::beg);
     std::vector<uint8_t> out(static_cast<size_t>(size));
     f.read(reinterpret_cast<char *>(out.data()), static_cast<std::streamsize>(size));
-    cap_spirv_version(out);  // fix shaders cached before the SPIR-V 1.3 downgrade
+    if (source != ShaderCache::Lsfg40) {
+        cap_spirv_version(out);  // fix shaders cached before the SPIR-V 1.3 downgrade
+    }
     return out;
 }
 
@@ -688,6 +692,15 @@ bool fp32_spirv_shaders_available(const std::string &cacheDir) {
         if (stat(path, &st) != 0 || st.st_size < 20) {
             return false;
         }
+    }
+    return true;
+}
+
+bool lsfg40_shaders_available(const std::string &cacheDir) {
+    for (uint32_t id = kLsfg40Dxbc.first; id <= kLsfg40Dxbc.last; ++id) {
+        const std::string path = cacheDir + "/lsfg40/" + std::to_string(id) + ".spv";
+        struct stat st{};
+        if (stat(path.c_str(), &st) != 0 || st.st_size < 20) return false;
     }
     return true;
 }

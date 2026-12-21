@@ -227,7 +227,7 @@ fun DllPickerScreen(nav: NavHostController) {
                     if (report.lsfg31Fp16) "LSFG 3.1 FP16: included" else "LSFG 3.1 FP16: not in this DLL",
                     when {
                         !report.lsfg40Found -> "LSFG 4: not in this DLL"
-                        report.lsfg40Translated -> "LSFG 4: found, but this app can't run it yet"
+                        report.lsfg40Translated -> "LSFG 4: shaders ready (experimental)"
                         else -> "LSFG 4: found, but some shaders couldn't be translated"
                     },
                 ).forEach { line ->
