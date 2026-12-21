@@ -83,7 +83,7 @@ object LauncherSheetView {
         val iconSize = (44 * density).toInt()
         val iconView = ImageView(ctx).apply {
             if (targetIcon != null) setImageDrawable(targetIcon)
-            else setImageResource(R.drawable.ic_launcher)
+            else setImageResource(R.drawable.lsfg_app_icon)
             layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
         }
         header.addView(iconView)

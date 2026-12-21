@@ -1017,7 +1017,7 @@ class LsfgForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.notif_session_title))
             .setContentText(getString(R.string.notif_session_text))
-            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setSmallIcon(com.lsfg.android.R.drawable.ic_notification)
             .setOngoing(true)
             .setContentIntent(stopPending)
             .build()

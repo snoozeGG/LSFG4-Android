@@ -24,25 +24,17 @@
     <string name="legal_decline">Cancel</string>
 
     <string name="nav_home">Home</string>
-    <string name="nav_dll">Select DLL</string>
+    <string name="nav_dll">Lossless.dll</string>
     <string name="nav_params">Parameters</string>
     <string name="nav_frame_gen">Frame generation</string>
-    <string name="nav_framegen_pacing">Frame generation &amp; pacing</string>
+    <string name="nav_framegen_pacing">Frame generation</string>
     <string name="nav_gpu">GPU upscaler / enhancer</string>
     <string name="nav_npu">NPU post-process</string>
     <string name="nav_cpu">CPU post-process</string>
     <string name="nav_image_quality">Image quality</string>
-    <string name="nav_overlay_display">Overlay &amp; display</string>
+    <string name="nav_overlay_display">Overlay and touch</string>
     <string name="nav_app">Target app</string>
     <string name="nav_start">Start session</string>
-    <string name="nav_tutorial">Tutorial</string>
-    <string name="tutorial_subtitle">How to use LSFG-Android</string>
-    <string name="tutorial_intro">Follow these steps to get the most out of frame generation. Tap any screenshot to view it full size.</string>
-    <string name="tutorial_empty">Tutorial content will be added soon. Drop your screenshots in res/drawable-nodpi and reference them in TutorialScreen.kt.</string>
-    <string name="tutorial_prompt_title">View the tutorial?</string>
-    <string name="tutorial_prompt_body">Welcome to LSFG-Android! It is strongly recommended to read the tutorial before using the app — it walks you through accessibility permissions, loading Lossless.dll, picking a target app and the overlay menu.\n\nYou can always reopen the tutorial later from the Tutorial entry on the home screen.</string>
-    <string name="tutorial_prompt_view">View tutorial</string>
-    <string name="tutorial_prompt_skip">Skip for now</string>
 
     <!-- Section eyebrows -->
     <string name="section_frame_generation">Frame generation</string>
@@ -58,7 +50,7 @@
     <string name="section_overlay_mode">Overlay entry</string>
     <string name="section_overlay_handle">Overlay handle</string>
     <string name="param_overlay_mode">Overlay style</string>
-    <string name="param_overlay_mode_desc">Choose how to open the in-game settings panel: a draggable floating icon, or a swipe-from-edge drawer.</string>
+    <string name="param_overlay_mode_desc">How to open the in-game menu: a floating icon you can drag, or a swipe from the edge.</string>
     <string name="overlay_mode_icon_button">Icon button</string>
     <string name="overlay_mode_drawer">Drawer</string>
     <string name="overlay_mode_drawer_warning_title">Use the swipe drawer?</string>
@@ -68,7 +60,7 @@
     <string name="section_hud">HUD</string>
     <string name="section_trusted_overlay">Touch pass-through</string>
     <string name="param_touch_mode">Touch mode</string>
-    <string name="param_touch_mode_desc">Makes the overlay 80% opaque so Android lets your touches reach the game. The live game shows through behind it, which looks like ghosting when things move. It turns off by itself when a controller is connected, unless you set it here.</string>
+    <string name="param_touch_mode_desc">Lets your taps reach the game, but the live game shows through and moving things look doubled. Turns off by itself when you connect a controller, unless you change it here.</string>
     <string name="param_trusted_overlay">Trusted overlay (Accessibility)</string>
     <string name="param_trusted_overlay_desc">Hosts the overlay as a trusted accessibility surface so taps reach the app underneath on strict devices (e.g. Orange Pi 5 Ultra) where they would otherwise be blocked. Trade-off: while a session is running the overlay covers the status bar and navigation bar — you cannot pull down notifications or tap home/back. Leave OFF if your device passes taps already; turn ON only when you cannot tap through. Requires the LSFG accessibility service to be enabled.</string>
     <string name="section_capture_mode">Capture mode</string>
@@ -85,9 +77,9 @@
     <string name="dll_reextract_button">Re-extract shaders</string>
 
     <string name="param_multiplier">Frame multiplier</string>
-    <string name="param_multiplier_desc">Number of frames produced per real frame. 2 = one interpolated frame between each pair. 3–4 recommended on mobile.</string>
-    <string name="param_flow_scale">Flow scale</string>
-    <string name="param_flow_scale_desc">Internal motion estimation resolution. Lower = faster but less accurate.</string>
+    <string name="param_multiplier_desc">Frames shown for each real one. Start with 2×. Higher settings need a faster GPU.</string>
+    <string name="param_flow_scale">Motion detail (flow scale)</string>
+    <string name="param_flow_scale_desc">How closely movement is tracked. Lower is faster, higher is cleaner.</string>
     <string name="param_lsfg4">LSFG 4 (experimental)</string>
     <string name="param_lsfg4_desc">Newer model. At 2× it needs more GPU power than LSFG 3.1. If it can\'t start on this device, LSFG 3.1 is used. Performance mode and FP16 don\'t apply to it.</string>
     <string name="param_performance_mode">Performance mode (LSFG 3.1P)</string>
@@ -160,8 +152,8 @@
     <string name="param_gpu_sharpness_desc">Controls RCAS/NIS/CAS-style sharpening strength.</string>
     <string name="param_gpu_strength">GPU enhancement strength</string>
     <string name="param_gpu_strength_desc">Controls the intensity of non-scale enhancement passes.</string>
-    <string name="param_fps_counter">FPS counter on overlay</string>
-    <string name="param_fps_counter_desc">Show a small FPS readout in the top-left of the overlay. MediaProjection counts visible capture frames; Shizuku capture counts privileged UID-filtered target frames.</string>
+    <string name="param_fps_counter">FPS counter</string>
+    <string name="param_fps_counter_desc">Real and total fps, the model in use and the time each frame needs.</string>
     <string name="param_drawer_edge">Drawer handle position</string>
     <string name="param_drawer_edge_desc">Choose where the in-game drawer handle appears on the overlay.</string>
     <string name="drawer_edge_left">Left</string>

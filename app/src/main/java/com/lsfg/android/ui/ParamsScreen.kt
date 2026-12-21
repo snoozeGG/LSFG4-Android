@@ -67,8 +67,10 @@ import com.lsfg.android.session.NativeBridge
 import com.lsfg.android.ui.components.IconBadge
 import com.lsfg.android.ui.components.LsfgCard
 import com.lsfg.android.ui.components.LsfgTopBar
+import com.lsfg.android.ui.components.ModelPicker
 import com.lsfg.android.ui.components.SectionHeader
 import com.lsfg.android.ui.components.ToggleRow
+import com.lsfg.android.ui.components.setModel
 import com.lsfg.android.ui.components.ValueSlider
 import com.lsfg.android.ui.theme.LsfgPrimary
 
@@ -109,13 +111,11 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
 
         // ---- Frame generation -------------------------------------------------------
         LsfgCard {
-            SectionHeader(eyebrow = stringResource(R.string.section_frame_generation), title = null)
-            Spacer(Modifier.height(4.dp))
 
             ToggleRow(
                 icon = Icons.Filled.FlashOn,
-                title = "LSFG Frame Gen",
-                description = "Master toggle for frame generation. Off = raw capture passthrough.",
+                title = "Frame generation",
+                description = "Off shows the game as it is, for comparing.",
                 checked = state.lsfgEnabled,
                 onCheckedChange = {
                     prefs.setLsfgEnabled(it)
@@ -124,6 +124,18 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = "Model",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(8.dp))
+            ModelPicker(state, lsfg4Available) {
+                prefs.setModel(it)
+                refreshConfigState(prefs)
+            }
+            Spacer(Modifier.height(16.dp))
 
             ValueSlider(
                 title = stringResource(R.string.param_multiplier),
@@ -154,30 +166,6 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
             )
 
             Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            if (lsfg4Available) {
-                ToggleRow(
-                    icon = Icons.Filled.AutoFixHigh,
-                    title = stringResource(R.string.param_lsfg4),
-                    description = stringResource(R.string.param_lsfg4_desc),
-                    checked = state.lsfg4Enabled,
-                    onCheckedChange = {
-                        prefs.setLsfg4Enabled(it)
-                        refreshConfigState(prefs)
-                    },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-            ToggleRow(
-                icon = Icons.Filled.Speed,
-                title = stringResource(R.string.param_performance_mode),
-                description = stringResource(R.string.param_performance_mode_desc),
-                checked = state.performanceMode,
-                onCheckedChange = {
-                    prefs.setPerformance(it)
-                    refreshConfigState(prefs)
-                },
-            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ToggleRow(
                 icon = Icons.Filled.HdrOn,
@@ -221,7 +209,7 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
             Spacer(Modifier.height(4.dp))
 
             Text(
-                text = "Pacing controls timing of generated frames — preset, VSYNC alignment and FPS cap. Full pacing tuning is only available in the in-game overlay (advanced EMA/slack/queue sliders).",
+                text = "Pacing decides when each frame is shown. To adjust it, open the in-game menu while playing.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -579,32 +567,27 @@ fun OverlayDisplayScreen(nav: NavHostController) {
             onBack = { nav.popBackStack() },
         )
 
-        // ---- Overlay entry mode (icon button vs drawer) -----------------------------
+        // ---- Trusted overlay (accessibility) ---------------------------------------
         LsfgCard {
-            SectionHeader(eyebrow = stringResource(R.string.section_overlay_mode), title = null)
+            SectionHeader(eyebrow = stringResource(R.string.section_trusted_overlay), title = null)
             Spacer(Modifier.height(4.dp))
-            OverlayModeSelector(
-                selected = state.overlayMode,
-                onSelected = {
-                    prefs.setOverlayMode(it)
+            ToggleRow(
+                icon = Icons.Filled.TouchApp,
+                title = stringResource(R.string.param_touch_mode),
+                description = stringResource(R.string.param_touch_mode_desc),
+                checked = state.touchMode,
+                onCheckedChange = {
+                    prefs.setTouchMode(it)
                     refreshConfigState(prefs)
-                    // Live-update the Automatic Overlay launcher: if the dot is
-                    // currently shown for a target app it is recreated with the
-                    // new affordance, otherwise the change is picked up the next
-                    // time it appears.
-                    AutoOverlayController.onOverlayModeChanged(ctx)
                 },
             )
-        }
-
-        // ---- Overlay handle ---------------------------------------------------------
-        LsfgCard {
-            SectionHeader(eyebrow = stringResource(R.string.section_overlay_handle), title = null)
-            Spacer(Modifier.height(4.dp))
-            DrawerEdgeSelector(
-                selected = state.drawerEdge,
-                onSelected = {
-                    prefs.setDrawerEdge(it)
+            if (com.lsfg.android.session.PermissionsHelper.hasAccessibilityService(ctx)) ToggleRow(
+                icon = Icons.Filled.TouchApp,
+                title = stringResource(R.string.param_trusted_overlay),
+                description = stringResource(R.string.param_trusted_overlay_desc),
+                checked = state.trustedOverlay,
+                onCheckedChange = {
+                    prefs.setTrustedOverlay(it)
                     refreshConfigState(prefs)
                 },
             )
@@ -637,27 +620,32 @@ fun OverlayDisplayScreen(nav: NavHostController) {
             )
         }
 
-        // ---- Trusted overlay (accessibility) ---------------------------------------
+        // ---- Overlay entry mode (icon button vs drawer) -----------------------------
         LsfgCard {
-            SectionHeader(eyebrow = stringResource(R.string.section_trusted_overlay), title = null)
+            SectionHeader(eyebrow = stringResource(R.string.section_overlay_mode), title = null)
             Spacer(Modifier.height(4.dp))
-            ToggleRow(
-                icon = Icons.Filled.TouchApp,
-                title = stringResource(R.string.param_touch_mode),
-                description = stringResource(R.string.param_touch_mode_desc),
-                checked = state.touchMode,
-                onCheckedChange = {
-                    prefs.setTouchMode(it)
+            OverlayModeSelector(
+                selected = state.overlayMode,
+                onSelected = {
+                    prefs.setOverlayMode(it)
                     refreshConfigState(prefs)
+                    // Live-update the Automatic Overlay launcher: if the dot is
+                    // currently shown for a target app it is recreated with the
+                    // new affordance, otherwise the change is picked up the next
+                    // time it appears.
+                    AutoOverlayController.onOverlayModeChanged(ctx)
                 },
             )
-            if (com.lsfg.android.session.PermissionsHelper.hasAccessibilityService(ctx)) ToggleRow(
-                icon = Icons.Filled.TouchApp,
-                title = stringResource(R.string.param_trusted_overlay),
-                description = stringResource(R.string.param_trusted_overlay_desc),
-                checked = state.trustedOverlay,
-                onCheckedChange = {
-                    prefs.setTrustedOverlay(it)
+        }
+
+        // ---- Overlay handle ---------------------------------------------------------
+        LsfgCard {
+            SectionHeader(eyebrow = stringResource(R.string.section_overlay_handle), title = null)
+            Spacer(Modifier.height(4.dp))
+            DrawerEdgeSelector(
+                selected = state.drawerEdge,
+                onSelected = {
+                    prefs.setDrawerEdge(it)
                     refreshConfigState(prefs)
                 },
             )

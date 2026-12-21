@@ -34,6 +34,9 @@ import com.lsfg.android.prefs.DrawerEdge
 import com.lsfg.android.prefs.GpuPostProcessingMethod
 import com.lsfg.android.prefs.GpuPostProcessingStage
 import com.lsfg.android.prefs.LsfgPreferences
+import com.lsfg.android.ui.components.Model
+import com.lsfg.android.ui.components.model
+import com.lsfg.android.ui.components.setModel
 import com.lsfg.android.prefs.CpuPostProcessingPreset
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.OverlayMode
@@ -321,7 +324,7 @@ class SettingsDrawerOverlay(
         header.addView(brandMark())
         header.addView(
             TextView(ctx).apply {
-                text = "LSFG"
+                text = ctx.getString(com.lsfg.android.R.string.app_name)
                 setTextColor(COLOR_ON_SURFACE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                 typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
@@ -348,10 +351,11 @@ class SettingsDrawerOverlay(
         panel.addView(sectionSpacer(12))
 
         // ---- Frame Generation (expanded by default so drawer shows content on first open) ----
-        val frameGenSection = collapsibleSection(panel, "FRAME GENERATION", initiallyExpanded = true)
+        val frameGenSection = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(frameGenSection)
 
         frameGenSection.addView(switchRow(
-            label = "LSFG Frame Gen",
+            label = "Frame generation",
             initial = initial.lsfgEnabled,
         ) {
             Log.i(TAG, "live: lsfgEnabled=$it")
@@ -360,67 +364,19 @@ class SettingsDrawerOverlay(
             bypassListener?.onBypassChanged(!it)
         })
 
-        frameGenSection.addView(switchRow(
-            label = "Touch mode (adds ghosting)",
-            initial = initial.touchMode,
+        val lsfg4Available = DllReport.load(File(ctx.filesDir, "spirv"))?.lsfg40Translated == true
+        frameGenSection.addView(segmentedRow(
+            initial = initial.model(lsfg4Available),
+            options = listOfNotNull(
+                (Model.Lsfg4 to "LSFG 4").takeIf { lsfg4Available },
+                Model.Quality31 to "3.1",
+                Model.Fast31 to "3.1 Fast",
+            ),
         ) {
-            prefs.setTouchMode(it)
-        })
-        if (DllReport.load(File(ctx.filesDir, "spirv"))?.lsfg40Translated == true) {
-            frameGenSection.addView(switchRow(
-                label = "LSFG 4 (experimental)",
-                initial = initial.lsfg4Enabled,
-            ) {
-                Log.i(TAG, "live: lsfg4=$it")
-                prefs.setLsfg4Enabled(it)
-                liveParamsListener?.onParamsChanged()
-            })
-        }
-        frameGenSection.addView(switchRow(
-            label = "Performance mode (3.1)",
-            initial = initial.performanceMode,
-        ) {
-            Log.i(TAG, "live: performance=$it")
-            prefs.setPerformance(it)
+            Log.i(TAG, "live: model=$it")
+            prefs.setModel(it)
             liveParamsListener?.onParamsChanged()
         })
-        frameGenSection.addView(switchRow(
-            label = "HDR mode",
-            initial = initial.hdrMode,
-        ) {
-            Log.i(TAG, "live: hdr=$it")
-            prefs.setHdr(it)
-            liveParamsListener?.onParamsChanged()
-        })
-        frameGenSection.addView(switchRow(
-            label = "Anti-artifacts",
-            initial = initial.antiArtifacts,
-        ) {
-            Log.i(TAG, "live: antiArtifacts=$it")
-            prefs.setAntiArtifacts(it)
-            NativeBridge.setAntiArtifacts(it)
-        })
-
-        // FP16 frame-gen shaders — only show when the GPU supports shaderFloat16
-        // and the FP16 SPIR-V cache has been populated (same gate the in-app
-        // Params screen uses). Toggling requires a context re-init because
-        // shader modules are bound at LSFG_3_X::initialize time, hence the
-        // liveParamsListener call.
-        val fp16CacheDir = File(ctx.filesDir, "spirv").absolutePath
-        val fp16Available = runCatching {
-            NativeBridge.isFramegenFp16Supported(fp16CacheDir)
-        }.getOrDefault(false)
-        if (fp16Available) {
-            frameGenSection.addView(switchRow(
-                label = "FP16 frame-gen shaders",
-                initial = initial.framegenFp16,
-            ) {
-                Log.i(TAG, "live: framegenFp16=$it")
-                prefs.setFramegenFp16(it)
-                liveParamsListener?.onParamsChanged()
-            })
-        }
-
         frameGenSection.addView(sectionSpacer(8))
 
         val multiplierValue = TextView(ctx).apply {
@@ -480,7 +436,7 @@ class SettingsDrawerOverlay(
         }
         frameGenSection.addView(
             sliderRow(
-                labelText = "Flow scale",
+                labelText = "Motion detail (flow scale)",
                 valueView = flowValue,
             ),
         )
@@ -515,6 +471,61 @@ class SettingsDrawerOverlay(
             })
         })
 
+        frameGenSection.addView(sectionSpacer(6))
+        frameGenSection.addView(switchRow(
+            label = "Touch mode (adds ghosting)",
+            initial = initial.touchMode,
+        ) {
+            prefs.setTouchMode(it)
+        })
+        frameGenSection.addView(switchRow(
+            label = "FPS counter",
+            initial = initialFpsCounter,
+        ) {
+            prefs.setFpsCounterEnabled(it)
+            fpsCounterListener?.onFpsCounterChanged(it)
+        })
+
+        panel.addView(divider())
+
+        val moreSection = collapsibleSection(panel, "MORE OPTIONS")
+        moreSection.addView(switchRow(
+            label = "HDR mode",
+            initial = initial.hdrMode,
+        ) {
+            Log.i(TAG, "live: hdr=$it")
+            prefs.setHdr(it)
+            liveParamsListener?.onParamsChanged()
+        })
+        moreSection.addView(switchRow(
+            label = "Anti-artifacts",
+            initial = initial.antiArtifacts,
+        ) {
+            Log.i(TAG, "live: antiArtifacts=$it")
+            prefs.setAntiArtifacts(it)
+            NativeBridge.setAntiArtifacts(it)
+        })
+
+        // FP16 frame-gen shaders — only show when the GPU supports shaderFloat16
+        // and the FP16 SPIR-V cache has been populated (same gate the in-app
+        // Params screen uses). Toggling requires a context re-init because
+        // shader modules are bound at LSFG_3_X::initialize time, hence the
+        // liveParamsListener call.
+        val fp16CacheDir = File(ctx.filesDir, "spirv").absolutePath
+        val fp16Available = runCatching {
+            NativeBridge.isFramegenFp16Supported(fp16CacheDir)
+        }.getOrDefault(false)
+        if (fp16Available) {
+            moreSection.addView(switchRow(
+                label = "FP16 frame-gen shaders",
+                initial = initial.framegenFp16,
+            ) {
+                Log.i(TAG, "live: framegenFp16=$it")
+                prefs.setFramegenFp16(it)
+                liveParamsListener?.onParamsChanged()
+            })
+        }
+
         panel.addView(divider())
 
         // ---- Pacing (separate section — was previously nested inside frame gen) ---------
@@ -533,14 +544,7 @@ class SettingsDrawerOverlay(
         }
 
         // ---- HUD & Overlay (FPS, frame graph, drawer edge) -----------------------------
-        val hudSection = collapsibleSection(panel, "HUD & OVERLAY")
-        hudSection.addView(switchRow(
-            label = "FPS counter",
-            initial = initialFpsCounter,
-        ) {
-            prefs.setFpsCounterEnabled(it)
-            fpsCounterListener?.onFpsCounterChanged(it)
-        })
+        val hudSection = collapsibleSection(panel, "GRAPH & HANDLE")
         hudSection.addView(switchRow(
             label = "Frame pacing graph",
             initial = initialFrameGraph,
@@ -1742,6 +1746,53 @@ class SettingsDrawerOverlay(
         }
         row.addView(chip)
         return row
+    }
+
+    /** Equal-width segments; the highlight moves when one is tapped. */
+    private fun <T> segmentedRow(initial: T, options: List<Pair<T, String>>, onChange: (T) -> Unit): View {
+        var selected = initial
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = GradientDrawable().apply {
+                setColor(COLOR_CHIP_BG)
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        val cells = options.map { (_, label) ->
+            TextView(ctx).apply {
+                text = label
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                isClickable = true
+            }
+        }
+        fun paint() = cells.forEachIndexed { i, c ->
+            val on = options[i].first == selected
+            c.isSelected = on
+            c.setTextColor(if (on) COLOR_PANEL_BG else COLOR_ON_SURFACE)
+            c.background = GradientDrawable().apply {
+                setColor(if (on) COLOR_PRIMARY else Color.TRANSPARENT)
+                cornerRadius = dp(9).toFloat()
+            }
+        }
+        cells.forEachIndexed { i, c ->
+            c.setOnClickListener {
+                if (selected != options[i].first) {
+                    selected = options[i].first
+                    paint()
+                    onChange(selected)
+                }
+            }
+            row.addView(c, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        paint()
+        return row.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6); bottomMargin = dp(10) }
+        }
     }
 
     private fun switchRow(label: String, initial: Boolean, onChange: (Boolean) -> Unit): View {

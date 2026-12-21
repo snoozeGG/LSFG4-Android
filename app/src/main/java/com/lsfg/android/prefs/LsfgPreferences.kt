@@ -232,12 +232,12 @@ class LsfgPreferences(ctx: Context) {
         shadersReady = prefs.getBoolean(KEY_SHADERS_READY, false),
         lsfgEnabled = prefs.getBoolean(KEY_LSFG_ENABLED, true),
         multiplier = prefs.getInt(KEY_MULTIPLIER, 2).coerceIn(2, 8),
-        flowScale = prefs.getFloat(KEY_FLOW_SCALE, 1.0f).coerceIn(0.25f, 1.0f),
+        flowScale = prefs.getFloat(KEY_FLOW_SCALE, 0.5f).coerceIn(0.25f, 1.0f),
         performanceMode = prefs.getBoolean(KEY_PERF, true),
         hdrMode = prefs.getBoolean(KEY_HDR, false),
         antiArtifacts = prefs.getBoolean(KEY_ANTI_ARTIFACTS, false),
         framegenFp16 = prefs.getBoolean(KEY_FRAMEGEN_FP16, false),
-        lsfg4Enabled = prefs.getBoolean(KEY_LSFG4, false),
+        lsfg4Enabled = prefs.getBoolean(KEY_LSFG4, true),
         targetPackage = prefs.getString(KEY_TARGET, null),
         captureSource = CaptureSource.fromPref(prefs.getString(KEY_CAPTURE_SOURCE, null)),
         legalAccepted = prefs.getBoolean(KEY_LEGAL, false),
@@ -309,9 +309,6 @@ class LsfgPreferences(ctx: Context) {
         .putString(KEY_CAPTURE_SOURCE, value.prefValue)
         .apply()
     fun setLegalAccepted(value: Boolean) = prefs.edit().putBoolean(KEY_LEGAL, value).apply()
-    fun isTutorialPromptShown(): Boolean = prefs.getBoolean(KEY_TUTORIAL_PROMPT_SHOWN, false)
-    fun setTutorialPromptShown(value: Boolean) =
-        prefs.edit().putBoolean(KEY_TUTORIAL_PROMPT_SHOWN, value).apply()
     fun setFpsCounterEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_FPS_COUNTER, value).apply()
     fun setFrameGraphEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_FRAME_GRAPH, value).apply()
     fun setDrawerEdge(value: DrawerEdge) = prefs.edit()
@@ -403,7 +400,6 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_TARGET = "target_pkg"
         private const val KEY_CAPTURE_SOURCE = "capture_source"
         private const val KEY_LEGAL = "legal_accepted"
-        private const val KEY_TUTORIAL_PROMPT_SHOWN = "tutorial_prompt_shown"
         private const val KEY_FPS_COUNTER = "fps_counter"
         private const val KEY_FRAME_GRAPH = "frame_graph"
         private const val KEY_DRAWER_EDGE = "drawer_edge"

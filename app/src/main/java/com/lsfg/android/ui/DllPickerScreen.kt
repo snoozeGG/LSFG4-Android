@@ -214,7 +214,7 @@ fun DllPickerScreen(nav: NavHostController) {
             if (state.shadersReady) DllReport.load(java.io.File(ctx.filesDir, "spirv")) else null
         }
         if (report != null) {
-            LsfgCard {
+            LsfgCard(Modifier.fillMaxWidth()) {
                 Text(
                     text = "DETECTED IN THIS DLL",
                     style = MaterialTheme.typography.labelSmall,
