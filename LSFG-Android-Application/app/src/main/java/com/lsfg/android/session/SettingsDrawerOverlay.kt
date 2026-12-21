@@ -922,28 +922,32 @@ class SettingsDrawerOverlay(
         return layers
     }
 
+    /**
+     * A thin rounded bar with a fixed height, centred in the SeekBar. The old track used fixed
+     * 10 dp insets, which left it no height on a short SeekBar, so only the thumb showed.
+     */
     private fun buildSeekTrack(): android.graphics.drawable.Drawable {
+        val h = dp(4)
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(COLOR_TRACK_BG)
-            cornerRadius = dp(3).toFloat()
+            setColor(COLOR_SLIDER_TRACK)
+            cornerRadius = h / 2f
         }
-        val bgInset = android.graphics.drawable.InsetDrawable(bg, 0, dp(10), 0, dp(10))
         val progress = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(COLOR_ACCENT_DEEP, COLOR_PRIMARY),
         ).apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(3).toFloat()
+            cornerRadius = h / 2f
         }
-        val progressScale = android.graphics.drawable.ScaleDrawable(
-            progress, Gravity.START or Gravity.CENTER_VERTICAL, 1f, -1f,
-        )
-        progressScale.level = 0
-        val progressInset = android.graphics.drawable.InsetDrawable(progressScale, 0, dp(10), 0, dp(10))
-        val layers = LayerDrawable(arrayOf(bgInset, progressInset))
+        val progressClip = android.graphics.drawable.ClipDrawable(progress, Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)
+        val layers = LayerDrawable(arrayOf(bg, progressClip))
         layers.setId(0, android.R.id.background)
         layers.setId(1, android.R.id.progress)
+        for (i in 0..1) {
+            layers.setLayerGravity(i, Gravity.CENTER_VERTICAL or Gravity.FILL_HORIZONTAL)
+            layers.setLayerHeight(i, h)
+        }
         return layers
     }
 
@@ -2335,6 +2339,7 @@ class SettingsDrawerOverlay(
         private const val COLOR_PANEL_STROKE = 0x33FFFFFF.toInt()
         private const val COLOR_DIVIDER = 0x1AFFFFFF
         private const val COLOR_TRACK_BG = 0xFF232D34.toInt()
+        private const val COLOR_SLIDER_TRACK = 0xFF3A4852.toInt()
         private const val COLOR_CHIP_BG = 0x337FE3FF
         private const val COLOR_STOP_BG = 0xFF2A1519.toInt()
         private const val COLOR_STOP_STROKE = 0x66FF8FA3.toInt()
