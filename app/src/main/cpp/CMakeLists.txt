@@ -76,6 +76,7 @@ find_library(neuralnetworks-lib neuralnetworks)
 add_library(lsfg-android SHARED
     lsfg_jni.cpp
     android_shader_loader.cpp
+    lossless_dll_report.cpp
     android_vk_probe.cpp
     android_vk_session.cpp
     ahb_image_bridge.cpp

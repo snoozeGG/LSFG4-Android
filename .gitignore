@@ -31,3 +31,9 @@ captures/
 Thumbs.db
 
 lsfg-release.jks
+
+# Lossless Scaling files and anything extracted from them. Never commit these.
+[Ll]ossless*.dll
+lsfg-vk.dll
+*.dxbc
+/spirv/

@@ -14,21 +14,26 @@
 #include <dxbc_module.h>
 #include <dxbc_reader.h>
 #include <thirdparty/spirv.hpp>
+#include <util_error.h>
 
 #include <android/log.h>
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <unordered_map>
 #include <vector>
 
 #include "crash_reporter.hpp"
+#include "lossless_dll_report.hpp"
 
 #define LOG_TAG "lsfg-extract"
 #define LOGE(...) ::lsfg_android::ring_logf(LOG_TAG, ANDROID_LOG_ERROR, __VA_ARGS__)
@@ -65,11 +70,19 @@ constexpr std::array<uint8_t, 4> kSpirvMagic{0x03, 0x02, 0x23, 0x07};
 
 struct ExtractionCtx {
     std::unordered_map<uint32_t, std::vector<uint8_t>> *out;
+    std::vector<uint8_t> *version = nullptr;
 };
 
 int on_resource(void *userData, const peparse::resource &res) {
     auto *ctx = static_cast<ExtractionCtx *>(userData);
-    if (res.type != peparse::RT_RCDATA || res.buf == nullptr || res.buf->bufLen <= 0) {
+    if (res.buf == nullptr || res.buf->bufLen <= 0) {
+        return 0;
+    }
+    if (res.type == peparse::RT_VERSION && ctx->version != nullptr) {
+        ctx->version->assign(res.buf->buf, res.buf->buf + res.buf->bufLen);
+        return 0;
+    }
+    if (res.type != peparse::RT_RCDATA) {
         return 0;
     }
     std::vector<uint8_t> data(res.buf->bufLen);
@@ -97,6 +110,30 @@ void cap_spirv_version(std::vector<uint8_t> &spirv) {
         ver = 0x00010300u;
         std::memcpy(spirv.data() + 4, &ver, 4);
     }
+}
+
+// The translator writes SPIR-V 1.6 that uses VulkanMemoryModel without an
+// extension (core since 1.5) and scalar-condition OpSelect (since 1.4). 1.5 is the
+// lowest version that is valid for it, and it needs a Vulkan 1.2 device.
+void set_spirv_version_1_5(std::vector<uint8_t> &spirv) {
+    if (spirv.size() < 20) return;
+    const uint32_t ver = 0x00010500u;
+    std::memcpy(spirv.data() + 4, &ver, 4);
+}
+
+// Remove cached shaders from an earlier import. Without this, FP16/FP32 blobs from
+// an older DLL outlive a re-import of a DLL that no longer ships them, and the
+// render loop would keep loading them.
+void remove_cached_spirv(const std::string &dir) {
+    DIR *d = opendir(dir.c_str());
+    if (d == nullptr) return;
+    while (const dirent *e = readdir(d)) {
+        const std::string name = e->d_name;
+        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".spv") == 0) {
+            unlink((dir + "/" + name).c_str());
+        }
+    }
+    closedir(d);
 }
 
 // Renumber Binding decorations to match the descriptor layout expected by the
@@ -306,6 +343,19 @@ std::vector<uint8_t> translate_dxbc_to_spirv(const std::vector<uint8_t> &bytecod
     return spirv;
 }
 
+// dxvk::DxvkError does not derive from std::exception, so both must be caught or a
+// shader the translator cannot handle terminates the app.
+std::vector<uint8_t> try_translate(uint32_t resId, const std::vector<uint8_t> &dxbc) {
+    try {
+        return translate_dxbc_to_spirv(dxbc);
+    } catch (const dxvk::DxvkError &e) {
+        LOGE("DXBC→SPIR-V failed for resource %u: %s", resId, e.message().c_str());
+    } catch (const std::exception &e) {
+        LOGE("DXBC→SPIR-V failed for resource %u: %s", resId, e.what());
+    }
+    return {};
+}
+
 bool write_file(const std::string &path, const std::vector<uint8_t> &data) {
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (!f) {
@@ -326,41 +376,78 @@ int extract_dll_to_spirv(const std::string &dllPath, const std::string &cacheDir
         return kErrDllUnreadable;
     }
 
-    std::unordered_map<uint32_t, std::vector<uint8_t>> blobsByResId;
-    ExtractionCtx ctx{&blobsByResId};
+    ResourceMap blobsByResId;
+    std::vector<uint8_t> versionResource;
+    ExtractionCtx ctx{&blobsByResId, &versionResource};
     peparse::IterRsrc(dll, on_resource, &ctx);
     peparse::DestructParsedPE(dll);
 
-    // Ensure every DXBC resource we depend on is present.
+    DllReport report = inspect_resources(blobsByResId, versionResource);
+    LOGI("Lossless Scaling app version '%s'; LSFG 3.1 DXBC %u/%u, FP16 %u/%u, FP32 %u/%u; LSFG 4 DXBC %u/%u",
+         report.appVersion.c_str(),
+         report.lsfg31Dxbc, kLsfg31Dxbc.count(), report.lsfg31Fp16, kLsfg31Fp16.count(),
+         report.lsfg31Fp32, kLsfg31Fp32.count(), report.lsfg40Dxbc, kLsfg40Dxbc.count());
+
+    // The engine only runs LSFG 3.1, so its table is the one that must be complete.
     for (uint32_t id : kResourceIds) {
-        if (blobsByResId.find(id) == blobsByResId.end()) {
+        const auto it = blobsByResId.find(id);
+        if (it == blobsByResId.end()) {
             LOGE("Missing resource id %u — is Lossless Scaling up to date?", id);
             return kErrMissingResource;
         }
+        if (!blob_is(it->second, BlobKind::Dxbc)) {
+            LOGE("Resource id %u is not a DXBC shader — unknown DLL layout", id);
+            return kErrUnexpectedFormat;
+        }
     }
 
-    int translated = 0;
+    // Translate everything before touching the cache, so a DLL that fails here
+    // leaves the previous import intact.
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> spirvById;
     for (uint32_t resId : kResourceIds) {
-        const auto &dxbc = blobsByResId.at(resId);
-        std::vector<uint8_t> spirv;
-        try {
-            spirv = translate_dxbc_to_spirv(dxbc);
-        } catch (const std::exception &e) {
-            LOGE("DXBC→SPIR-V failed for resource %u: %s", resId, e.what());
-            return kErrTranslationFailed;
-        }
+        auto spirv = try_translate(resId, blobsByResId.at(resId));
         if (spirv.empty()) {
-            LOGE("Empty SPIR-V for resource %u", resId);
             return kErrTranslationFailed;
         }
+        spirvById.emplace_back(resId, std::move(spirv));
+    }
 
-        char path[512];
-        std::snprintf(path, sizeof(path), "%s/%u.spv", cacheDir.c_str(), resId);
+    const std::string lsfg40Dir = cacheDir + "/lsfg40";
+    remove_cached_spirv(cacheDir);
+    remove_cached_spirv(cacheDir + "/fp16");
+    remove_cached_spirv(cacheDir + "/fp32");
+    remove_cached_spirv(lsfg40Dir);
+    unlink((cacheDir + "/report.txt").c_str());
+
+    int translated = 0;
+    for (const auto &[resId, spirv] : spirvById) {
+        const std::string path = cacheDir + "/" + std::to_string(resId) + ".spv";
         if (!write_file(path, spirv)) {
-            LOGE("Failed to write %s", path);
+            LOGE("Failed to write %s", path.c_str());
             return kErrWriteFailed;
         }
         ++translated;
+    }
+
+    // LSFG 4: translate and cache so import and driver acceptance can be checked on
+    // their own. Nothing loads these yet. Never fails an LSFG 3.1 import.
+    if (report.lsfg40Dxbc == kLsfg40Dxbc.count() &&
+            (mkdir(lsfg40Dir.c_str(), 0700) == 0 || errno == EEXIST)) {
+        for (uint32_t id = kLsfg40Dxbc.first; id <= kLsfg40Dxbc.last; ++id) {
+            auto spirv = try_translate(id, blobsByResId.at(id));
+            if (spirv.empty()) continue;
+            set_spirv_version_1_5(spirv);
+            if (write_file(lsfg40Dir + "/" + std::to_string(id) + ".spv", spirv)) {
+                ++report.lsfg40Translated;
+            }
+        }
+        LOGI("LSFG 4 shaders translated: %u/%u (engine not implemented)",
+             report.lsfg40Translated, kLsfg40Dxbc.count());
+    }
+    const std::string reportText = serialize_report(report);
+    if (!write_file(cacheDir + "/report.txt",
+                    std::vector<uint8_t>(reportText.begin(), reportText.end()))) {
+        LOGE("Failed to write the import report");
     }
 
     LOGI("Translated %d DXBC shaders into %s", translated, cacheDir.c_str());

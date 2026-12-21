@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.lsfg.android.R
 import com.lsfg.android.prefs.LsfgPreferences
+import com.lsfg.android.session.DllReport
 import com.lsfg.android.session.ExtractResult
 import com.lsfg.android.session.ShaderExtractor
 import com.lsfg.android.ui.components.IconBadge
@@ -206,6 +207,36 @@ fun DllPickerScreen(nav: NavHostController) {
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+        }
+
+        val report = remember(state.shadersReady, extractionState) {
+            if (state.shadersReady) DllReport.load(java.io.File(ctx.filesDir, "spirv")) else null
+        }
+        if (report != null) {
+            LsfgCard {
+                Text(
+                    text = "DETECTED IN THIS DLL",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LsfgPrimary,
+                )
+                Spacer(Modifier.height(8.dp))
+                listOf(
+                    "Lossless Scaling app: ${report.appVersion ?: "version unknown"}",
+                    if (report.lsfg31Ready) "LSFG 3.1: shaders ready" else "LSFG 3.1: incomplete",
+                    if (report.lsfg31Fp16) "LSFG 3.1 FP16: included" else "LSFG 3.1 FP16: not in this DLL",
+                    when {
+                        !report.lsfg40Found -> "LSFG 4: not in this DLL"
+                        report.lsfg40Translated -> "LSFG 4: found, but this app can't run it yet"
+                        else -> "LSFG 4: found, but some shaders couldn't be translated"
+                    },
+                ).forEach { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 

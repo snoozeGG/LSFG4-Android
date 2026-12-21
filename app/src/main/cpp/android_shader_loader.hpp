@@ -12,12 +12,16 @@ constexpr int kErrDllUnreadable = -1;
 constexpr int kErrMissingResource = -2;
 constexpr int kErrTranslationFailed = -3;
 constexpr int kErrWriteFailed = -4;
+constexpr int kErrUnexpectedFormat = -5;
 
 // Parses Lossless.dll at [dllPath], extracts every RCDATA resource that LSFG
-// uses, and writes one file per resource. Three caches get populated:
+// uses, and writes one file per resource. Shaders from an earlier import are removed
+// first. These caches get populated:
 //   - <cacheDir>/<resId>.spv          DXBC (255..302) translated DXBC→SPIR-V via dxvk
 //   - <cacheDir>/fp16/<resId>.spv     FP16 SPIR-V (304..351) verbatim from DLL
 //   - <cacheDir>/fp32/<resId>.spv     FP32 SPIR-V (353..400) verbatim from DLL
+//   - <cacheDir>/lsfg40/<resId>.spv   LSFG 4 DXBC (401..432) translated; not used by an engine yet
+//   - <cacheDir>/report.txt           What the DLL contains, see lossless_dll_report.hpp
 // Both SPIR-V caches are best-effort: if any blob is missing or has the wrong
 // magic the cache is skipped without failing the DXBC extraction. The FP32
 // SPIR-V cache exists because the bundled dxvk DXBC translator emits
