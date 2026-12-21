@@ -210,6 +210,9 @@ object NativeBridge {
      */
     external fun setVsyncPeriodNs(periodNs: Long)
 
+    /** Whether frame generation asks to run ahead of the game on the GPU. Applies at the next initContext. */
+    external fun setGpuPriority(high: Boolean)
+
     /**
      * Hot-apply pacing parameters to the running render loop without tearing
      * down the Vulkan context. `targetFpsCap` = 0 means no cap. Safe to call

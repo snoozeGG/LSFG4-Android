@@ -1,4 +1,6 @@
 #include "android_vk_session.hpp"
+
+#include "common/gpu_priority.hpp"
 #include "android_shader_loader.hpp"
 
 #include <volk.h>
@@ -355,8 +357,12 @@ int create_session(VulkanSession &out) {
         .samplerYcbcrConversion = VK_TRUE,
     };
 
+    const char *priorityExt = LSFG::GpuPriority::extension(
+        [&](const char *name) { return has_extension(avail, name); });
+    if (priorityExt != nullptr) enabledExts.push_back(priorityExt);
+
     const float prio = 1.0f;
-    const VkDeviceQueueCreateInfo qInfo{
+    VkDeviceQueueCreateInfo qInfo{
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = out.computeFamilyIdx,
         .queueCount = 1,
@@ -370,7 +376,10 @@ int create_session(VulkanSession &out) {
         .enabledExtensionCount = static_cast<uint32_t>(enabledExts.size()),
         .ppEnabledExtensionNames = enabledExts.data(),
     };
-    if (vkCreateDevice(out.physicalDevice, &devInfo, nullptr, &out.device) != VK_SUCCESS) {
+    bool highPriority = false;
+    if (LSFG::GpuPriority::create(priorityExt != nullptr, qInfo, highPriority, [&] {
+            return vkCreateDevice(out.physicalDevice, &devInfo, nullptr, &out.device);
+        }) != VK_SUCCESS) {
         LOGE("vkCreateDevice failed");
         return kSessionDeviceCreateFailed;
     }

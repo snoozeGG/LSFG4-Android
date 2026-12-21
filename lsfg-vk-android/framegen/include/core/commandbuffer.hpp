@@ -53,7 +53,7 @@ namespace LSFG::Core {
         /// @throws std::logic_error if the command buffer is in Empty state
         /// @throws LSFG::vulkan_error if beginning the command buffer fails.
         ///
-        void begin();
+        void begin(bool reusable = false);
 
         ///
         /// Dispatch a compute command.
@@ -105,6 +105,7 @@ namespace LSFG::Core {
         CommandBuffer& operator=(CommandBuffer&&) noexcept = default;
         ~CommandBuffer() = default;
     private:
+        bool reusable = false; // stays submittable after a submit, once the GPU is done with it
         std::shared_ptr<CommandBufferState> state;
         std::shared_ptr<VkCommandBuffer> commandBuffer;
     };

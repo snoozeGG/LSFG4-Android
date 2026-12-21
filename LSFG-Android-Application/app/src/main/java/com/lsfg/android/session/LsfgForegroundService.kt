@@ -383,6 +383,7 @@ class LsfgForegroundService : Service() {
                     PacingDefaults.Params(cfg.emaAlpha, cfg.outlierRatio, cfg.vsyncSlackMs, cfg.queueDepth),
                 )
                 val rc = runCatching {
+                    NativeBridge.setGpuPriority(cfg.gpuPriority)
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
                         width = w,
@@ -700,6 +701,7 @@ class LsfgForegroundService : Service() {
                     PacingDefaults.Params(cfg.emaAlpha, cfg.outlierRatio, cfg.vsyncSlackMs, cfg.queueDepth),
                 )
                 val rc = runCatching {
+                    NativeBridge.setGpuPriority(cfg.gpuPriority)
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
                         width = targetW,

@@ -498,6 +498,14 @@ class SettingsDrawerOverlay(
             liveParamsListener?.onParamsChanged()
         })
         moreSection.addView(switchRow(
+            label = "GPU priority (lower delay)",
+            initial = initial.gpuPriority,
+        ) {
+            Log.i(TAG, "live: gpuPriority=$it")
+            prefs.setGpuPriority(it)
+            liveParamsListener?.onParamsChanged()
+        })
+        moreSection.addView(switchRow(
             label = "Anti-artifacts",
             initial = initial.antiArtifacts,
         ) {

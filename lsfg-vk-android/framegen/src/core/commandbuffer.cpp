@@ -39,18 +39,19 @@ CommandBuffer::CommandBuffer(const Core::Device& device, const CommandPool& pool
     );
 }
 
-void CommandBuffer::begin() {
+void CommandBuffer::begin(bool reusable) {
     if (*this->state != CommandBufferState::Empty)
         throw std::logic_error("Command buffer is not in Empty state");
 
     const VkCommandBufferBeginInfo beginInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+        .flags = reusable ? 0u : static_cast<VkCommandBufferUsageFlags>(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
     };
     auto res = vkBeginCommandBuffer(*this->commandBuffer, &beginInfo);
     if (res != VK_SUCCESS)
         throw LSFG::vulkan_error(res, "Unable to begin command buffer");
 
+    this->reusable = reusable;
     *this->state = CommandBufferState::Recording;
 }
 
@@ -121,5 +122,5 @@ void CommandBuffer::submit(VkQueue queue, std::optional<Fence> fence,
     if (res != VK_SUCCESS)
         throw LSFG::vulkan_error(res, "Unable to submit command buffer");
 
-    *this->state = CommandBufferState::Submitted;
+    if (!this->reusable) *this->state = CommandBufferState::Submitted;
 }

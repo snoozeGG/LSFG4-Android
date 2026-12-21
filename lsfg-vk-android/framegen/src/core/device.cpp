@@ -5,6 +5,7 @@
 #include "core/image.hpp"
 #include "core/instance.hpp"
 #include "common/exception.hpp"
+#include "common/gpu_priority.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -199,6 +200,10 @@ Device::Device(const Instance& instance, uint64_t deviceUUID) {
     if (!api12 && hasFloat16ExtName) {
         enabledExtensions.push_back(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
     }
+
+    const char* priorityExtension = LSFG::GpuPriority::extension(
+        [&](const char* name) { return hasExtension(availableExtensions, name); });
+    if (priorityExtension != nullptr) enabledExtensions.push_back(priorityExtension);
 
     // Probe FP16 support on this physical device. The LSFG-Android port can
     // load precompiled SPIR-V FP16 shader variants from Lossless.dll (resource
@@ -463,7 +468,7 @@ Device::Device(const Instance& instance, uint64_t deviceUUID) {
         .pNext = featureChainHead,
         .features = enabledCoreFeatures,
     };
-    const VkDeviceQueueCreateInfo computeQueueDesc{
+    VkDeviceQueueCreateInfo computeQueueDesc{
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = *computeFamilyIdx,
         .queueCount = 1,
@@ -480,7 +485,11 @@ Device::Device(const Instance& instance, uint64_t deviceUUID) {
         // via pNext (the spec forbids both being non-null).
     };
     VkDevice deviceHandle{};
-    res = vkCreateDevice(*physicalDevice, &deviceCreateInfo, nullptr, &deviceHandle);
+    bool highPriority = false;
+    res = LSFG::GpuPriority::create(priorityExtension != nullptr, computeQueueDesc, highPriority,
+        [&] { return vkCreateDevice(*physicalDevice, &deviceCreateInfo, nullptr, &deviceHandle); });
+    LSFG::GpuPriority::granted.store(highPriority);
+    LSFG_FRAMEGEN_LOGI("GPU priority: %s", highPriority ? "high" : "normal");
     if (res != VK_SUCCESS || deviceHandle == VK_NULL_HANDLE)
         throw LSFG::vulkan_error(res, "Failed to create logical device");
 

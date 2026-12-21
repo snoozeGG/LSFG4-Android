@@ -15,6 +15,7 @@ data class LsfgConfig(
     val performanceMode: Boolean,
     val hdrMode: Boolean,
     val antiArtifacts: Boolean,
+    val gpuPriority: Boolean = true,
     /**
      * When true, the render loop loads the precompiled SPIR-V FP16 shader
      * variants from Lossless.dll (resource IDs 304..351) instead of
@@ -236,6 +237,7 @@ class LsfgPreferences(ctx: Context) {
         performanceMode = prefs.getBoolean(KEY_PERF, true),
         hdrMode = prefs.getBoolean(KEY_HDR, false),
         antiArtifacts = prefs.getBoolean(KEY_ANTI_ARTIFACTS, false),
+        gpuPriority = prefs.getBoolean(KEY_GPU_PRIORITY, true),
         framegenFp16 = prefs.getBoolean(KEY_FRAMEGEN_FP16, false),
         lsfg4Enabled = prefs.getBoolean(KEY_LSFG4, true),
         targetPackage = prefs.getString(KEY_TARGET, null),
@@ -351,6 +353,7 @@ class LsfgPreferences(ctx: Context) {
         .putFloat(KEY_GPU_STRENGTH, value.coerceIn(0f, 1f))
         .apply()
 
+    fun setGpuPriority(value: Boolean) = prefs.edit().putBoolean(KEY_GPU_PRIORITY, value).apply()
     fun setPacingPreset(value: PacingPreset) = prefs.edit()
         .putString(KEY_PACING_PRESET, value.prefValue)
         .apply()
@@ -423,6 +426,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_GPU_UPSCALE = "gpu_upscale_factor"
         private const val KEY_GPU_SHARPNESS = "gpu_sharpness"
         private const val KEY_GPU_STRENGTH = "gpu_strength"
+        private const val KEY_GPU_PRIORITY = "gpu_priority"
         private const val KEY_PACING_PRESET = "pacing_preset"
         private const val KEY_VSYNC_ALIGN = "vsync_alignment"
         private const val KEY_VSYNC_OVERRIDE = "vsync_refresh_override"

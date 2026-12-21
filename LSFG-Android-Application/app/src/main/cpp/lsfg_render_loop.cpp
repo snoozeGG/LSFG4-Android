@@ -1,4 +1,5 @@
 #include "lsfg_render_loop.hpp"
+#include "common/gpu_priority.hpp"
 #include "android_vk_session.hpp"
 #include "android_vk_probe.hpp"
 #include "ahb_image_bridge.hpp"
@@ -12,6 +13,7 @@
 #include "lsfg_3_1p.hpp"
 #include "lsfg4/lsfg_4_0.hpp"
 
+#include <sys/resource.h>
 #include <volk.h>
 
 #include <android/log.h>
@@ -490,6 +492,9 @@ bool shouldSuppressGeneratedFrames(const AhbImage &prev, const AhbImage &cur) {
     AHardwareBuffer_unlock(prev.ahb, nullptr);
     return samples > 0 && (totalDelta / samples) >= kLumaDeltaThreshold;
 }
+
+// Up to this queue depth (every preset but Smooth) delay matters more than showing every frame.
+constexpr int kLowDelayQueueDepth = 4;
 
 // Sleep until `deadline`, but if we know the display's vsync period, nudge
 // the target to a vsync boundary. `lastPostedAt` is the wall time of the most
@@ -1831,6 +1836,10 @@ void workerThread() {
     } prof{};
     constexpr uint32_t kProfileWindow = 60;
 
+    // Same priority Android gives to threads that draw. At the default one, a heavy game's
+    // own threads can hold up a finished frame.
+    if (setpriority(PRIO_PROCESS, 0, -8) != 0) LOGW("could not raise the render thread's priority");
+
     // Clear the overlay to fully transparent before the capture loop starts.
     // The overlay ANativeWindow retains the last posted buffer across sessions,
     // so a prior session that crashed or left dark content would be visible to
@@ -1864,11 +1873,10 @@ void workerThread() {
             std::unique_lock<std::mutex> lock(g.mu);
             g.pendingCv.wait(lock, []{ return g.stopRequested || !g.pending.empty(); });
             if (g.stopRequested && g.pending.empty()) return;
-            // Behind the game: older queued frames only add latency, because the pair LSFG sees
-            // is already as far apart as its own processing time.
-            const int64_t work = g.workNs.load(std::memory_order_relaxed);
-            const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
-            if (source > 0 && work > source + source / 10) {
+            // More than one frame waiting means we are at least a whole frame behind the game.
+            // Take the newest and stay current; working through the backlog would keep that
+            // delay for good. Deep queues (the Smooth preset) ask for every frame instead.
+            if (g.queueDepth.load(std::memory_order_relaxed) <= kLowDelayQueueDepth) {
                 while (g.pending.size() > 1) {
                     AHardwareBuffer_release(g.pending.front().ahb);
                     g.pending.pop_front();
@@ -2178,58 +2186,37 @@ void workerThread() {
                 // index synchronized, but anchor this pair on the real capture.
                 timedBlit(g.inSlot[newSlot]);
             } else if (!g.outputs.empty() && captureInterval != State::Clock::duration::zero()) {
-                // Pacing strategy differs by regime:
+                // Show each generated frame the moment it is ready, then space the following ones,
+                // and finally the real frame, evenly over the time until the next capture.
                 //
-                // Fast sources (30+ fps): compute takes a large fraction of the
-                // capture interval, so we need to return to the worker loop
-                // promptly. Sleep only between generated frames using what's left
-                // of the budget, then blit the real frame immediately. Trying to
-                // hold the real frame for its "fair slot" here overflows the
-                // pending queue (cap=4) and causes dropped frames / stutter.
-                //
-                // Slow sources (e.g. 2 fps gif): compute is negligible vs the
-                // interval, so without a hold after the last generated frame, the
-                // real frame would sit on screen for the whole remaining interval
-                // (hundreds of ms) while the generated frames flash by in the
-                // first ms. Here we DO want the hold.
-                //
-                // Heuristic: if another frame is already queued, we're in the
-                // fast regime (backlog exists) — skip the hold. Otherwise we have
-                // idle time and should pace the real frame too.
-                const auto now = State::Clock::now();
-                auto remainingBudget = captureInterval - (now - frameWorkStartedAt);
-                if (remainingBudget < State::Clock::duration::zero()) {
-                    remainingBudget = State::Clock::duration::zero();
-                }
+                // The wait ends early when a new capture arrives. Sleeping on while it sits in the
+                // queue would delay that frame and every one after it.
+                const int capHz = g.targetFpsCapHz.load(std::memory_order_relaxed);
+                const bool lowDelay = capHz == 0 &&
+                    g.queueDepth.load(std::memory_order_relaxed) <= kLowDelayQueueDepth;
+                auto interval = captureInterval;
+                // A skipped capture makes this gap look longer than the game's real pace.
+                const auto source = std::chrono::nanoseconds(
+                    g.sourceIntervalNs.load(std::memory_order_relaxed));
+                if (lowDelay && source.count() > 0 && interval > source) interval = source;
                 const auto slotCount = static_cast<int64_t>(g.outputs.size() + 1);
-                const auto step = remainingBudget / slotCount;
-                auto deadline = now;
-                // Track the time of the most recent unlockAndPost so the
-                // vsync-aligned sleep knows whether a pending deadline would
-                // collide with the SurfaceFlinger slot we just used.
-                auto lastPostedAt = now;
+                auto gap = interval / slotCount;
+                if (!lowDelay) {
+                    const auto left = captureInterval - (State::Clock::now() - frameWorkStartedAt);
+                    gap = std::max(left, State::Clock::duration::zero()) / slotCount;
+                }
                 for (auto &o : g.outputs) {
-                    // Blit first, then sleep: the generated output is ready the
-                    // moment waitIdle() returns, so delaying the first blit by
-                    // `step` adds deterministic latency to every frame and the
-                    // overlay looks jittery at steady state. Sleep paces the
-                    // gap BEFORE the next blit instead.
                     timedBlit(o);
-                    lastPostedAt = State::Clock::now();
-                    deadline += step;
-                    if (step > State::Clock::duration::zero()) {
-                        deadline = sleepUntilVsyncAligned(deadline, lastPostedAt, step);
+                    const auto posted = State::Clock::now();
+                    if (lowDelay) {
+                        std::unique_lock<std::mutex> lock(g.mu);
+                        g.pendingCv.wait_until(lock, posted + gap,
+                            []{ return g.stopRequested || !g.pending.empty(); });
+                    } else if (gap > State::Clock::duration::zero()) {
+                        sleepUntilVsyncAligned(posted + gap, posted, gap);
                     }
                 }
-
-                // Match the Linux layer behaviour: after the generated intermediary
-                // frames, present the actual current frame so fast camera motion gets
-                // re-anchored to the real capture instead of showing only synthetic
-                // frames back-to-back. Align this final post to vsync too so it
-                // doesn't collide with the previous generated post.
-                if (step > State::Clock::duration::zero()) {
-                    sleepUntilVsyncAligned(State::Clock::now(), lastPostedAt, step);
-                }
+                // End on the real frame, so fast motion is re-anchored to what the game drew.
                 timedBlit(g.inSlot[newSlot]);
             } else {
                 for (auto &o : g.outputs) timedBlit(o);
@@ -2503,6 +2490,7 @@ std::string getEngineStatus() {
     char buf[96];
     std::snprintf(buf, sizeof(buf), " · flow %.2f · x%d", 1.0 / static_cast<double>(g.flowScale), g.multiplier + 1);
     s += buf;
+    if (LSFG::GpuPriority::granted.load()) s += " · priority";
     const double work = static_cast<double>(g.workNs.load(std::memory_order_relaxed)) / 1e6;
     const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed)) / 1e6;
     if (work > 0 && source > 0) {

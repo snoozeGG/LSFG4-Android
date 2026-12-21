@@ -31,6 +31,9 @@ struct Session {
     std::unique_ptr<Graph> graph;
     // Kept alive until the GPU is done with them.
     std::vector<Core::CommandBuffer> commands;
+    // The work of a frame only depends on which input is the new one, so each side is
+    // recorded once: the prepass, then one buffer per generated frame.
+    std::vector<Core::CommandBuffer> recorded[2];
     std::optional<Core::Fence> fence;
     uint64_t frame = 0;
 };
@@ -69,6 +72,12 @@ void submit(Session &s, std::optional<Core::Fence> fence, Record record) {
     record(cmd);
     cmd.end();
     cmd.submit(s.vk.device.getComputeQueue(), fence);
+}
+
+void recordPrepass(Session &s, const Core::CommandBuffer &cmd, size_t parity) {
+    for (const auto &image : s.in) transfer(cmd, image, true, VK_ACCESS_2_SHADER_READ_BIT);
+    s.graph->record_prepass(cmd, parity);
+    for (const auto &image : s.in) transfer(cmd, image, false, VK_ACCESS_2_SHADER_READ_BIT);
 }
 
 } // namespace
@@ -117,21 +126,29 @@ void present() {
     s.fence.emplace(s.vk.device);
 
     const size_t parity = s.frame % 2;
-    submit(s, std::nullopt, [&](const Core::CommandBuffer &cmd) {
-        for (const auto &image : s.in) transfer(cmd, image, true, VK_ACCESS_2_SHADER_READ_BIT);
-        // The graph keeps its own copy of the previous frame, which is black at first.
-        // The app fills both inputs with the first frame, so run the other side once.
-        if (s.frame == 0) s.graph->record_prepass(cmd, 1);
-        s.graph->record_prepass(cmd, parity);
-        for (const auto &image : s.in) transfer(cmd, image, false, VK_ACCESS_2_SHADER_READ_BIT);
-    });
-    for (size_t i = 0; i < s.outputs.size(); ++i) {
-        const bool last = i + 1 == s.outputs.size();
-        submit(s, last ? s.fence : std::nullopt, [&](const Core::CommandBuffer &cmd) {
-            transfer(cmd, s.outputs[i], true, VK_ACCESS_2_SHADER_WRITE_BIT);
-            s.graph->record_output(cmd, parity, i);
-            transfer(cmd, s.outputs[i], false, VK_ACCESS_2_SHADER_WRITE_BIT);
-        });
+    // The graph keeps its own copy of the previous frame, which is black at first.
+    // The app fills both inputs with the first frame, so run the other side once.
+    if (s.frame == 0) {
+        submit(s, std::nullopt, [&](const Core::CommandBuffer &cmd) { recordPrepass(s, cmd, 1); });
+    }
+    auto &work = s.recorded[parity];
+    if (work.empty()) {
+        for (size_t i = 0; i <= s.outputs.size(); ++i) {
+            auto &cmd = work.emplace_back(s.vk.device, s.vk.commandPool);
+            cmd.begin(/*reusable*/ true);
+            if (i == 0) {
+                recordPrepass(s, cmd, parity);
+            } else {
+                transfer(cmd, s.outputs[i - 1], true, VK_ACCESS_2_SHADER_WRITE_BIT);
+                s.graph->record_output(cmd, parity, i - 1);
+                transfer(cmd, s.outputs[i - 1], false, VK_ACCESS_2_SHADER_WRITE_BIT);
+            }
+            cmd.end();
+        }
+    }
+    for (size_t i = 0; i < work.size(); ++i) {
+        const bool last = i + 1 == work.size();
+        work[i].submit(s.vk.device.getComputeQueue(), last ? s.fence : std::nullopt);
     }
     ++s.frame;
 }

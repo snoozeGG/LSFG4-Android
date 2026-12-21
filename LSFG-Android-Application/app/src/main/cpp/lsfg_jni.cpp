@@ -10,6 +10,7 @@
 #include "android_vk_probe.hpp"
 #include "crash_reporter.hpp"
 #include "lsfg_render_loop.hpp"
+#include "common/gpu_priority.hpp"
 #include "nnapi_npu.hpp"
 
 #include <android/hardware_buffer_jni.h>
@@ -267,6 +268,11 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_lsfg_android_session_NativeBridge_setAntiArtifacts(
         JNIEnv * /*env*/, jobject /*thiz*/, jboolean enabled) {
     lsfg_android::setAntiArtifacts(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lsfg_android_session_NativeBridge_setGpuPriority(JNIEnv *, jobject, jboolean high) {
+    LSFG::GpuPriority::wanted.store(high == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
