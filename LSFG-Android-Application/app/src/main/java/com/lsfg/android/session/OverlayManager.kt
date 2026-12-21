@@ -456,9 +456,22 @@ class OverlayManager(private val ctx: Context) {
         r.post { syncOverlayGeometry() }
     }
 
-    fun updateStatus(line: String) {
+    fun updateStatus(@Suppress("UNUSED_PARAMETER") line: String) {
         // Status text was removed from the overlay; keep the API as a no-op so
         // existing call sites in the foreground service continue to compile.
+    }
+
+    @Volatile private var captureError = ""
+
+    /** Shows why no frames arrive, in the status lines and once as a toast. Empty clears it. */
+    fun showCaptureError(message: String) {
+        val isNew = message.isNotEmpty() && message != captureError
+        captureError = message
+        if (isNew) Handler(Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(
+                ctx, "$message\nTry Settings > Overlay and touch > Capture mode > MediaProjection.", android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     fun setFpsVisible(visible: Boolean) {
@@ -475,7 +488,7 @@ class OverlayManager(private val ctx: Context) {
             val alpha = (root?.layoutParams as? WindowManager.LayoutParams)?.alpha ?: 1f
             val overlay = if (alpha < 1f) "Touch mode ON: game shows through ${((1f - alpha) * 100).roundToInt()}% (ghosting)"
                 else "Full overlay"
-            v.text = listOf(text, status, overlay).filter { it.isNotEmpty() }.joinToString("\n")
+            v.text = listOf(text, status, overlay, captureError.chunked(70).joinToString("\n")).filter { it.isNotEmpty() }.joinToString("\n")
         }
     }
 

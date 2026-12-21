@@ -295,8 +295,8 @@ class LsfgForegroundService : Service() {
         val shizukuCap = if (captureSource == CaptureSource.SHIZUKU) {
             ShizukuCaptureEngine(this).also { engine ->
                 engine.setErrorListener { msg ->
-                    LsfgLog.w(TAG, msg)
-                    ov.updateStatus(msg)
+                    LsfgLog.w(TAG, msg.ifEmpty { "capture recovered" })
+                    ov.showCaptureError(msg)
                 }
             }
         } else null
@@ -304,8 +304,8 @@ class LsfgForegroundService : Service() {
         val rootCap = if (captureSource == CaptureSource.ROOT) {
             RootCaptureEngine(this).also { engine ->
                 engine.setErrorListener { msg ->
-                    LsfgLog.w(TAG, msg)
-                    ov.updateStatus(msg)
+                    LsfgLog.w(TAG, msg.ifEmpty { "capture recovered" })
+                    ov.showCaptureError(msg)
                 }
             }
         } else null

@@ -66,15 +66,23 @@ class RootCaptureService : RootService() {
             var lastFrameNs = 0L
             val targetPeriodNs = periodMs * 1_000_000L
             var frameLogCount = 0
+            val startedAt = SystemClock.uptimeMillis()
+            var reported = false
             while (running.get()) {
                 val started = SystemClock.uptimeMillis()
                 val hb = runCatching { capture.captureHardwareBuffer() }
                     .onFailure {
                         Log.w(TAG, "captureHardwareBuffer failed", it)
-                        callback.onError("Root capture failed: ${it.message ?: it.javaClass.simpleName}")
-                    }
+                        }
                     .getOrNull()
 
+                if (hb == null && lastFrameNs == 0L && !reported && started - startedAt > 6_000L) {
+                    reported = true
+                    runCatching { callback.onError("Root capture gets no frames. ${capture.describeProblems()}") }
+                } else if (hb != null && reported) {
+                    reported = false
+                    runCatching { callback.onError("") }
+                }
                 if (hb != null) {
                     if (frameLogCount < 8) {
                         frameLogCount++

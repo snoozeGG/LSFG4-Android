@@ -8,39 +8,131 @@ import android.view.Display
 import java.lang.reflect.Method
 
 /**
- * Calls the hidden [android.window.ScreenCapture] / [android.view.SurfaceControl] API
- * via reflection to capture a single frame from a specific app UID.
+ * Captures frames of a single app, filtered by UID, through hidden framework APIs.
  *
- * Requires at minimum shell UID (Shizuku) or root UID to call captureDisplay() with
- * a UID filter — both satisfy this requirement.
+ * Requires shell UID (Shizuku) or root UID: both hold READ_FRAME_BUFFER.
+ *
+ * Android keeps moving these APIs, so the routes are tried in order until one returns a frame:
+ *  1. IWindowManager.captureDisplay (Android 14+). Needs no display token.
+ *  2. captureDisplay with a token from DisplayControl in services.jar (Android 14+).
+ *  3. captureDisplay with a token from SurfaceControl (Android 12 and 13).
+ * The classes moved from ScreenCapture to ScreenCaptureInternal in a later Android 16 release.
  */
 internal class PrivilegedScreenCapture(
-    width: Int,
-    height: Int,
-    targetUid: Int,
+    private val width: Int,
+    private val height: Int,
+    private val targetUid: Int,
 ) {
-    private val captureDisplay: Method
-    private val args: Any
-    private val getHardwareBuffer: Method
+    private class Route(val name: String, val capture: () -> HardwareBuffer?)
+
+    private val problems = LinkedHashSet<String>()
+    private val routes: List<Route>
+    private var current = 0
+    private var working = false
+    private var emptyInARow = 0
 
     init {
-        val backend = listOf(
-            "android.window.ScreenCapture",
-            "android.view.SurfaceControl",
-        ).firstNotNullOfOrNull { className ->
-            runCatching { buildBackend(className, width, height, targetUid) }
-                .onFailure { Log.w(TAG, "Screen capture backend unavailable: $className", it) }
-                .getOrNull()
-        }
-            ?: throw IllegalStateException("No privileged ScreenCapture backend with UID filter is available")
-        captureDisplay = backend.captureDisplay
-        args = backend.args
-        getHardwareBuffer = backend.getHardwareBuffer
+        val classes = listOf("android.window.ScreenCaptureInternal", "android.window.ScreenCapture", "android.view.SurfaceControl")
+        routes = classes.mapNotNull { c -> route("window manager", c) { windowManagerRoute(c) } } +
+            classes.mapNotNull { c ->
+                route("display token", c) {
+                    val b = buildBackend(c, width, height, targetUid);
+                    { b.captureDisplay.invoke(null, b.args)?.let { b.getHardwareBuffer.invoke(it) as? HardwareBuffer } }
+                }
+            }
+        if (routes.isEmpty()) throw IllegalStateException(describeProblems())
     }
 
+    /** Name of the route in use, for the log. */
+    val routeName: String get() = routes[current].name
+
+    /** Everything that went wrong so far, short enough to show on screen. */
+    fun describeProblems(): String =
+        "Android ${android.os.Build.VERSION.RELEASE}: " + problems.joinToString("; ").ifEmpty { "no frames returned" }.take(400)
+
+    /** The next frame, or null when none is available yet. Moves on to the next route when one keeps failing. */
     fun captureHardwareBuffer(): HardwareBuffer? {
-        val screenshot = captureDisplay.invoke(null, args) ?: return null
-        return getHardwareBuffer.invoke(screenshot) as? HardwareBuffer
+        val route = routes[current]
+        val frame = runCatching { route.capture() }
+            .onFailure { problems += "${route.name}: ${rootMessage(it)}"; Log.w(TAG, "${route.name} failed", it) }
+            .getOrNull()
+        if (frame != null) {
+            if (!working) Log.i(TAG, "capturing through ${route.name}: ${frame.width}x${frame.height}")
+            working = true
+            emptyInARow = 0
+            return frame
+        }
+        if (++emptyInARow >= TRIES_PER_ROUTE) {
+            if (!working) problems += "${route.name}: no frames"
+            emptyInARow = 0
+            if (!working) current = (current + 1) % routes.size
+        }
+        return null
+    }
+
+    private fun route(kind: String, className: String, build: () -> (() -> HardwareBuffer?)): Route? {
+        val name = "$kind/${className.substringAfterLast('.')}"
+        // A class that this Android version doesn't have is expected, not a problem to report.
+        if (runCatching { Class.forName(className) }.isFailure) return null
+        return runCatching { Route(name, build()) }
+            .onFailure { problems += "$name: ${rootMessage(it)}"; Log.w(TAG, "$name unavailable", it) }
+            .getOrNull()
+    }
+
+    private fun rootMessage(t: Throwable): String {
+        var c = t
+        while (true) c = c.cause ?: break
+        return c.message ?: c.javaClass.simpleName
+    }
+
+    private fun windowManagerRoute(className: String): () -> HardwareBuffer? {
+        val captureClass = Class.forName(className)
+        val argsClass = Class.forName("$className\$CaptureArgs")
+        val builderClass = Class.forName("$className\$CaptureArgs\$Builder")
+        val listenerClass = Class.forName("$className\$ScreenCaptureListener")
+        val createListener = findNoArgMethod(captureClass, "createSyncCaptureListener")
+        val getBuffer = findNoArgMethod(createListener.returnType, "getBuffer")
+        val getHardwareBuffer = findNoArgMethod(getBuffer.returnType, "getHardwareBuffer")
+        val binder = Class.forName("android.os.ServiceManager")
+            .getMethod("getService", String::class.java).invoke(null, "window") as IBinder
+        val wm = Class.forName("android.view.IWindowManager\$Stub")
+            .getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            ?: throw IllegalStateException("window service missing")
+        val capture = Class.forName("android.view.IWindowManager")
+            .getMethod("captureDisplay", Int::class.javaPrimitiveType, argsClass, listenerClass)
+        fun args(scaleX: Float, scaleY: Float): Any {
+            val b = builderClass.getDeclaredConstructor().also { it.isAccessible = true }.newInstance()
+            if (!invokeSetUid(builderClass, b, targetUid.toLong())) throw IllegalStateException("no UID filter")
+            invokeOptional(builderClass, b, "setPixelFormat", intArrayOf(PixelFormat.RGBA_8888))
+            if (scaleX != 1f || scaleY != 1f) {
+                val f = Float::class.javaPrimitiveType
+                builderClass.getMethod("setFrameScale", f, f).invoke(b, scaleX, scaleY)
+            }
+            return findNoArgMethod(builderClass, "build").invoke(b) ?: throw IllegalStateException("no capture args")
+        }
+        var current = args(1f, 1f)
+        var fullW = 0
+        var fullH = 0
+        return fun(): HardwareBuffer? {
+            // A listener carries one frame. getBuffer waits for it and returns null on timeout or refusal.
+            val listener = createListener.invoke(null) ?: return null
+            capture.invoke(wm, Display.DEFAULT_DISPLAY, current, listener)
+            val shot = getBuffer.invoke(listener) ?: return null
+            val hb = getHardwareBuffer.invoke(shot) as? HardwareBuffer ?: return null
+            if (hb.width == width && hb.height == height) return hb
+            // The frame has the display's size. Ask for the size the renderer was set up with.
+            if (fullW != 0) {
+                // Already rescaled: the display turned or its resolution changed. Start over.
+                current = args(1f, 1f)
+                fullW = 0
+            } else if ((hb.width > hb.height) == (width > height)) {
+                fullW = hb.width
+                fullH = hb.height
+                current = args((width + 0.01f) / fullW, (height + 0.01f) / fullH)
+            }
+            hb.close()
+            return null
+        }
     }
 
     private fun buildBackend(
@@ -112,7 +204,13 @@ internal class PrivilegedScreenCapture(
         findDisplayTokenFromDisplayManagerGlobal()?.let { return it }
         findDisplayTokenFromDisplayService()?.let { return it }
 
-        for (className in listOf("android.view.DisplayControl", "android.view.SurfaceControl")) {
+        runCatching { loadDisplayControl() }
+            .onFailure { Log.w(TAG, "DisplayControl unavailable", it) }
+            .getOrNull()
+            ?.let { cls -> findDisplayTokenFromDisplayControlClass("DisplayControl", cls) }
+            ?.let { return it }
+
+        for (className in listOf("android.view.SurfaceControl")) {
             val cls = runCatching { Class.forName(className) }
                 .onFailure { Log.w(TAG, "Display token class unavailable: $className", it) }
                 .getOrNull() ?: continue
@@ -120,6 +218,22 @@ internal class PrivilegedScreenCapture(
             findDisplayTokenFromDisplayControlClass(className, cls)?.let { return it }
         }
         throw IllegalStateException("No display token API is available")
+    }
+
+    /** Android 14 moved the display token functions out of SurfaceControl into the system server's own jar. */
+    private fun loadDisplayControl(): Class<*> {
+        val path = System.getenv("SYSTEMSERVERCLASSPATH") ?: throw IllegalStateException("no system server class path")
+        val str = String::class.java
+        val loader = Class.forName("com.android.internal.os.ClassLoaderFactory").getDeclaredMethod(
+            "createClassLoader", str, str, str, ClassLoader::class.java,
+            Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, str,
+        ).also { it.isAccessible = true }
+            .invoke(null, path, null, null, ClassLoader.getSystemClassLoader(), 0, true, null) as ClassLoader
+        val cls = loader.loadClass("com.android.server.display.DisplayControl")
+        Runtime::class.java.getDeclaredMethod("loadLibrary0", Class::class.java, str)
+            .also { it.isAccessible = true }
+            .invoke(Runtime.getRuntime(), cls, "android_servers")
+        return cls
     }
 
     private fun findDisplayTokenFromDisplayManagerGlobal(): IBinder? {
@@ -266,5 +380,7 @@ internal class PrivilegedScreenCapture(
 
     companion object {
         private const val TAG = "PrivilegedCapture"
+        // The first tries can land before the game has drawn anything, or only learn the frame size.
+        private const val TRIES_PER_ROUTE = 4
     }
 }
