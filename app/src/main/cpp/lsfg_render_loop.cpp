@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -86,6 +87,11 @@ struct State {
     bool performanceMode = false;
     bool lsfg4 = false;           // LSFG 4 is running, framegenCtxId is a placeholder
     std::atomic<int> activeModel{0};
+    std::atomic<bool> lsfg4Fp16{false};
+    // Smoothed: time to process one real frame, and time between new game frames.
+    std::atomic<int64_t> workNs{0};
+    std::atomic<int64_t> sourceIntervalNs{0};
+    int64_t lastUniqueTimestampNs = 0; // capture thread, guarded by captureHashMu
     bool framegenInitOk = false;  // tracks whether LSFG_3_1::initialize succeeded
     bool framegenFp16 = false;    // load IDs 304..351 (FP16 SPIR-V) instead of 255..302 (DXBC->SPIR-V)
     bool hdr = false;
@@ -405,7 +411,9 @@ uint32_t captureContentHash(AHardwareBuffer *ahb) {
     }
     const uint32_t stride = desc.stride * 4u;  // 4 bytes per RGBA8 pixel
     const auto *bytes = static_cast<const uint8_t *>(ptr);
-    constexpr uint32_t kGrid = 8;  // 8×8 = 64 samples
+    // Dense enough, and exact enough, to see movement in dark low-contrast scenes. Missing it
+    // drops real frames and widens the motion LSFG has to bridge.
+    constexpr uint32_t kGrid = 24;
     uint32_t hash = 0x811c9dc5u;   // FNV-1a offset basis
     for (uint32_t gy = 0; gy < kGrid; ++gy) {
         const uint32_t y = std::min<uint32_t>((gy * desc.height) / kGrid,
@@ -414,8 +422,8 @@ uint32_t captureContentHash(AHardwareBuffer *ahb) {
             const uint32_t x = std::min<uint32_t>((gx * desc.width) / kGrid,
                                                   desc.width > 0 ? desc.width - 1 : 0);
             const uint8_t *p = bytes + y * stride + x * 4u;
-            // Rec.709 luma, quantized by >>2 to drop the 2 noisiest bits.
-            const uint32_t luma = ((77u * p[0] + 150u * p[1] + 29u * p[2]) >> 10);
+            // Luma without its lowest bit.
+            const uint32_t luma = ((77u * p[0] + 150u * p[1] + 29u * p[2]) >> 9);
             hash = (hash ^ luma) * 0x01000193u;  // FNV-1a prime
         }
     }
@@ -1455,14 +1463,15 @@ bool initLsfg4(const char *cacheDir) {
         LOGE("LSFG 4 requested but its shaders are not in the cache — using LSFG 3.1");
         return false;
     }
+    const bool fp16 = device_supports_float16() && lsfg40_shaders_available(cache, true);
     std::vector<AHardwareBuffer*> outAhbs;
     for (auto &o : g.outputs) outAhbs.push_back(o.ahb);
     const auto started = State::Clock::now();
     try {
         LSFG_4_0::initialize(g.vk.deviceUuid, g.hdr, g.flowScale,
-            [cache](const std::string &name) {
+            [cache, fp16](const std::string &name) {
                 return load_cached_spirv(cache, static_cast<uint32_t>(std::stoul(name)),
-                                         ShaderCache::Lsfg40);
+                                         fp16 ? ShaderCache::Lsfg40Fp16 : ShaderCache::Lsfg40);
             },
             g.inSlot[0].ahb, g.inSlot[1].ahb, outAhbs,
             g.inSlot[0].extent, g.inSlot[0].format);
@@ -1471,7 +1480,8 @@ bool initLsfg4(const char *cacheDir) {
         LSFG_4_0::finalize();
         return false;
     }
-    LOGI("LSFG 4 started in %lld ms", static_cast<long long>(
+    g.lsfg4Fp16.store(fp16, std::memory_order_relaxed);
+    LOGI("LSFG 4 started, %s, in %lld ms", fp16 ? "FP16" : "FP32", static_cast<long long>(
         std::chrono::duration_cast<std::chrono::milliseconds>(State::Clock::now() - started).count()));
     return true;
 }
@@ -1854,6 +1864,16 @@ void workerThread() {
             std::unique_lock<std::mutex> lock(g.mu);
             g.pendingCv.wait(lock, []{ return g.stopRequested || !g.pending.empty(); });
             if (g.stopRequested && g.pending.empty()) return;
+            // Behind the game: older queued frames only add latency, because the pair LSFG sees
+            // is already as far apart as its own processing time.
+            const int64_t work = g.workNs.load(std::memory_order_relaxed);
+            const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
+            if (source > 0 && work > source + source / 10) {
+                while (g.pending.size() > 1) {
+                    AHardwareBuffer_release(g.pending.front().ahb);
+                    g.pending.pop_front();
+                }
+            }
             pendingFrame = g.pending.front();
             g.pending.pop_front();
         }
@@ -2233,6 +2253,12 @@ void workerThread() {
             prof.waitIdleNs += std::chrono::duration_cast<ns>(tWaitIdleDone - tPresentDone).count();
             prof.blitNs     += blitWorkNsThisFrame;
             prof.totalNs    += std::chrono::duration_cast<ns>(tFrameEnd - frameWorkStartedAt).count();
+            {
+                const int64_t work = std::chrono::duration_cast<ns>(
+                    tWaitIdleDone - frameWorkStartedAt).count() + blitWorkNsThisFrame;
+                const int64_t old = g.workNs.load(std::memory_order_relaxed);
+                g.workNs.store(old == 0 ? work : old + (work - old) / 8, std::memory_order_relaxed);
+            }
             prof.samples++;
             if (prof.samples >= kProfileWindow) {
                 const double n = static_cast<double>(prof.samples);
@@ -2363,7 +2389,10 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
         std::lock_guard<std::mutex> hashLock(g.captureHashMu);
         g.lastCaptureHash = 0;
         g.lastCaptureHashValid = false;
+        g.lastUniqueTimestampNs = 0;
     }
+    g.workNs.store(0, std::memory_order_relaxed);
+    g.sourceIntervalNs.store(0, std::memory_order_relaxed);
     g.postRingHead.store(0, std::memory_order_relaxed);
     for (auto &slot : g.postRingTimestamps) {
         slot.store(0, std::memory_order_relaxed);
@@ -2464,6 +2493,26 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     return (g.framegenCtxId >= 0) ? kOk : kRenderLoopFramegenDisabled;
 }
 
+std::string getEngineStatus() {
+    const int model = g.activeModel.load(std::memory_order_relaxed);
+    if (model == 0) return "Frame generation off";
+    if (g.bypass.load(std::memory_order_relaxed)) return "Frame generation paused";
+    std::string s = model == 40
+        ? (g.lsfg4Fp16.load(std::memory_order_relaxed) ? "LSFG 4 FP16" : "LSFG 4 FP32")
+        : model == 32 ? "LSFG 3.1 performance" : "LSFG 3.1";
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), " · flow %.2f · x%d", 1.0 / static_cast<double>(g.flowScale), g.multiplier + 1);
+    s += buf;
+    const double work = static_cast<double>(g.workNs.load(std::memory_order_relaxed)) / 1e6;
+    const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed)) / 1e6;
+    if (work > 0 && source > 0) {
+        std::snprintf(buf, sizeof(buf), " · needs %.0f ms, has %.0f ms%s", work, source,
+                      work > source * 1.1 ? " · TOO SLOW" : "");
+        s += buf;
+    }
+    return s;
+}
+
 int getActiveModel() { return g.activeModel.load(std::memory_order_relaxed); }
 
 void setOutputSurface(ANativeWindow *win, uint32_t w, uint32_t h) {
@@ -2547,6 +2596,13 @@ void pushFrame(AHardwareBuffer *ahb, int64_t timestampNs) {
         } else if (hash != g.lastCaptureHash) {
             g.lastCaptureHash = hash;
             g.uniqueCaptures.fetch_add(1, std::memory_order_relaxed);
+            const int64_t gap = timestampNs - g.lastUniqueTimestampNs;
+            if (g.lastUniqueTimestampNs > 0 && gap > 0 && gap < 250'000'000) {
+                const int64_t old = g.sourceIntervalNs.load(std::memory_order_relaxed);
+                g.sourceIntervalNs.store(old == 0 ? gap : old + (gap - old) / 16,
+                                         std::memory_order_relaxed);
+            }
+            g.lastUniqueTimestampNs = timestampNs;
         } else {
             // Duplicate frame — pixel content is identical to the previous
             // capture. MediaProjection delivers at the display refresh rate

@@ -455,7 +455,8 @@ class OverlayManager(private val ctx: Context) {
         val queueMs = runCatching { NativeBridge.getAverageQueueMs() }.getOrDefault(0.0)
         val latencyMs = runCatching { NativeBridge.getAverageLatencyMs() }.getOrDefault(0.0)
         val text = "real ${"%.1f".format(capturedFps)} fps · total ${"%.1f".format(postedFps)} fps (latency: ${"%.1f".format(latencyMs)} ms · queue: ${"%.1f".format(queueMs)} ms)"
-        v.post { v.text = text }
+        val status = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
+        v.post { v.text = if (status.isEmpty()) text else "$text\n$status" }
     }
 
     fun setFrameGraphVisible(visible: Boolean) {

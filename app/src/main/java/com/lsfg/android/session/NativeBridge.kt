@@ -99,6 +99,9 @@ object NativeBridge {
      */
     external fun getActiveModel(): Int
 
+    /** Model, precision and whether the GPU keeps up, for the FPS counter. */
+    external fun getEngineStatus(): String
+
     /** True only when NNAPI reports a dedicated accelerator device, not CPU/GPU fallback. */
     external fun isNpuAvailable(): Boolean
 

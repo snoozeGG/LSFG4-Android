@@ -66,6 +66,20 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 add_subdirectory("${LSFG_ROOT}/framegen" "${CMAKE_BINARY_DIR}/framegen" EXCLUDE_FROM_ALL)
 
 # -----------------------------------------------------------------------------
+# SPIRV-Tools — converts the LSFG 4 shaders to half precision at import.
+# -----------------------------------------------------------------------------
+set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
+set(SPIRV_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+set(SPIRV_WERROR OFF CACHE BOOL "" FORCE)
+set(SKIP_SPIRV_TOOLS_INSTALL ON CACHE BOOL "" FORCE)
+set(APP_ROOT "${CMAKE_SOURCE_DIR}/../../../..")
+set(SPIRV-Headers_SOURCE_DIR "${APP_ROOT}/third_party/spirv-headers")
+if(NOT EXISTS "${APP_ROOT}/third_party/spirv-tools/CMakeLists.txt")
+    message(FATAL_ERROR "third_party/spirv-tools is missing. Run: git submodule update --init")
+endif()
+add_subdirectory("${APP_ROOT}/third_party/spirv-tools" "${CMAKE_BINARY_DIR}/spirv-tools" EXCLUDE_FROM_ALL)
+
+# -----------------------------------------------------------------------------
 # lsfg-android — JNI shared library.
 # Phase 2 only exposes nativeVersion() plus placeholder symbols; later phases
 # add the real shader extraction and Vulkan context entry points.
@@ -78,6 +92,7 @@ add_library(lsfg-android SHARED
     android_shader_loader.cpp
     lossless_dll_report.cpp
     lsfg4/graph.cpp
+    lsfg4/fp16.cpp
     lsfg4/lsfg_4_0.cpp
     android_vk_probe.cpp
     android_vk_session.cpp
@@ -94,6 +109,7 @@ target_link_libraries(lsfg-android
     PRIVATE
         lsfg-vk-framegen
         dxbc
+        SPIRV-Tools-opt
         pe-parse
         volk
         ${log-lib}

@@ -17,6 +17,7 @@
 //   frame (multiplier-many per pushFrame). Drives the overlay's "total fps".
 
 #include <cstdint>
+#include <string>
 
 struct ANativeWindow;
 struct AHardwareBuffer;
@@ -176,5 +177,8 @@ double getAverageLatencyMs();
 
 // The model that is really running: 0 none, 31 LSFG 3.1, 32 LSFG 3.1 performance, 40 LSFG 4.
 int getActiveModel();
+
+// One line for the HUD: model, precision, time per real frame, and whether the GPU keeps up.
+std::string getEngineStatus();
 
 } // namespace lsfg_android

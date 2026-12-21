@@ -38,6 +38,7 @@ enum class ShaderCache {
     Fp16Spirv,  // <cacheDir>/fp16/<id>.spv    (precompiled FP16 SPIR-V)
     Fp32Spirv,  // <cacheDir>/fp32/<id>.spv    (precompiled FP32 SPIR-V)
     Lsfg40,     // <cacheDir>/lsfg40/<id>.spv  (LSFG 4, DXBC translated by dxvk)
+    Lsfg40Fp16, // <cacheDir>/lsfg40f16/<id>.spv (the same, converted to half precision)
 };
 
 // Reads a cached SPIR-V file back from disk. Returns an empty vector on
@@ -79,7 +80,7 @@ uint32_t shader_name_to_resource_id_fp32_spirv(const std::string &name);
 // range in _analysis/*.dis and _analysis/fp32/).
 bool fp32_spirv_shaders_available(const std::string &cacheDir);
 
-// True when all 32 LSFG 4 shaders are cached.
-bool lsfg40_shaders_available(const std::string &cacheDir);
+// True when all 32 LSFG 4 shaders are cached, in full or half precision.
+bool lsfg40_shaders_available(const std::string &cacheDir, bool fp16 = false);
 
 } // namespace lsfg_android

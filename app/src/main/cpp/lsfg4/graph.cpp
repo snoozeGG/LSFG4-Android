@@ -407,10 +407,15 @@ void Graph::initialize(const Core::CommandBuffer &cmd) {
 }
 
 void Graph::record_batch(const Core::CommandBuffer &cmd, Pass *first, size_t count) {
-    Utils::BarrierBuilder barriers(cmd);
-    for (size_t i = 0; i < count; ++i)
-        barriers.addW2R(first[i].sampled).addR2W(first[i].storage);
-    barriers.build();
+    // Every image stays in GENERAL, so one memory barrier covers the whole batch. That is
+    // far cheaper than one barrier per image across the ~250 dispatches of a frame.
+    const VkMemoryBarrier barrier{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+    };
+    vkCmdPipelineBarrier(cmd.handle(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
     for (size_t i = 0; i < count; ++i) {
         first[i].pipeline.bind(cmd);
         first[i].set.bind(cmd, first[i].pipeline);

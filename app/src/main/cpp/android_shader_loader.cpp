@@ -34,6 +34,7 @@
 
 #include "crash_reporter.hpp"
 #include "lossless_dll_report.hpp"
+#include "lsfg4/fp16.hpp"
 
 #define LOG_TAG "lsfg-extract"
 #define LOGE(...) ::lsfg_android::ring_logf(LOG_TAG, ANDROID_LOG_ERROR, __VA_ARGS__)
@@ -417,6 +418,7 @@ int extract_dll_to_spirv(const std::string &dllPath, const std::string &cacheDir
     remove_cached_spirv(cacheDir + "/fp16");
     remove_cached_spirv(cacheDir + "/fp32");
     remove_cached_spirv(lsfg40Dir);
+    remove_cached_spirv(cacheDir + "/lsfg40f16");
     unlink((cacheDir + "/report.txt").c_str());
 
     int translated = 0;
@@ -439,6 +441,11 @@ int extract_dll_to_spirv(const std::string &dllPath, const std::string &cacheDir
             if (write_file(lsfg40Dir + "/" + std::to_string(id) + ".spv", spirv)) {
                 ++report.lsfg40Translated;
             }
+            const std::string halfDir = cacheDir + "/lsfg40f16";
+            if (mkdir(halfDir.c_str(), 0700) != 0 && errno != EEXIST) continue;
+            auto half = LSFG_4_0::keeps_fp32(id) ? spirv : LSFG_4_0::convert_to_fp16(spirv);
+            if (half.empty()) half = spirv; // a stage without float maths worth converting
+            write_file(halfDir + "/" + std::to_string(id) + ".spv", half);
         }
         LOGI("LSFG 4 shaders translated: %u/%u",
              report.lsfg40Translated, kLsfg40Dxbc.count());
@@ -555,6 +562,9 @@ std::vector<uint8_t> load_cached_spirv(const std::string &cacheDir, uint32_t res
         case ShaderCache::Lsfg40:
             std::snprintf(path, sizeof(path), "%s/lsfg40/%u.spv", cacheDir.c_str(), resId);
             break;
+        case ShaderCache::Lsfg40Fp16:
+            std::snprintf(path, sizeof(path), "%s/lsfg40f16/%u.spv", cacheDir.c_str(), resId);
+            break;
         case ShaderCache::Dxbc:
         default:
             std::snprintf(path, sizeof(path), "%s/%u.spv", cacheDir.c_str(), resId);
@@ -568,7 +578,7 @@ std::vector<uint8_t> load_cached_spirv(const std::string &cacheDir, uint32_t res
     f.seekg(0, std::ios::beg);
     std::vector<uint8_t> out(static_cast<size_t>(size));
     f.read(reinterpret_cast<char *>(out.data()), static_cast<std::streamsize>(size));
-    if (source != ShaderCache::Lsfg40) {
+    if (source != ShaderCache::Lsfg40 && source != ShaderCache::Lsfg40Fp16) {
         cap_spirv_version(out);  // fix shaders cached before the SPIR-V 1.3 downgrade
     }
     return out;
@@ -696,9 +706,9 @@ bool fp32_spirv_shaders_available(const std::string &cacheDir) {
     return true;
 }
 
-bool lsfg40_shaders_available(const std::string &cacheDir) {
+bool lsfg40_shaders_available(const std::string &cacheDir, bool fp16) {
     for (uint32_t id = kLsfg40Dxbc.first; id <= kLsfg40Dxbc.last; ++id) {
-        const std::string path = cacheDir + "/lsfg40/" + std::to_string(id) + ".spv";
+        const std::string path = cacheDir + (fp16 ? "/lsfg40f16/" : "/lsfg40/") + std::to_string(id) + ".spv";
         struct stat st{};
         if (stat(path.c_str(), &st) != 0 || st.st_size < 20) return false;
     }

@@ -13,7 +13,7 @@ android {
         applicationId = "com.lsfg.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
+        versionCode = 5
         versionName = "0.1.2"
 
         // ABI filtering is handled by the splits { abi } block below (which
@@ -113,7 +113,7 @@ android {
             isMinifyEnabled = false
             // Installs next to the original app instead of replacing it.
             applicationIdSuffix = ".lsfg4"
-            versionNameSuffix = "-lsfg4-dev4" + if (project.hasProperty("withAccessibility")) "-full" else ""
+            versionNameSuffix = "-lsfg4-dev5" + if (project.hasProperty("withAccessibility")) "-full" else ""
         }
     }
 
@@ -121,7 +121,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "x86_64")
+            // -Parm64Only skips the emulator build.
+            if (project.hasProperty("arm64Only")) include("arm64-v8a") else include("arm64-v8a", "x86_64")
             isUniversalApk = false
         }
     }
