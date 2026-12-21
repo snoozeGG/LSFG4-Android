@@ -68,7 +68,7 @@
     <string name="section_hud">HUD</string>
     <string name="section_trusted_overlay">Touch pass-through</string>
     <string name="param_touch_mode">Touch mode</string>
-    <string name="param_touch_mode_desc">Makes the overlay 80% opaque so Android lets your touches reach the game. The game shows through faintly behind generated frames. Turn it off for full quality when you play with a controller.</string>
+    <string name="param_touch_mode_desc">Makes the overlay 80% opaque so Android lets your touches reach the game. The live game shows through behind it, which looks like ghosting when things move. It turns off by itself when a controller is connected, unless you set it here.</string>
     <string name="param_trusted_overlay">Trusted overlay (Accessibility)</string>
     <string name="param_trusted_overlay_desc">Hosts the overlay as a trusted accessibility surface so taps reach the app underneath on strict devices (e.g. Orange Pi 5 Ultra) where they would otherwise be blocked. Trade-off: while a session is running the overlay covers the status bar and navigation bar — you cannot pull down notifications or tap home/back. Leave OFF if your device passes taps already; turn ON only when you cannot tap through. Requires the LSFG accessibility service to be enabled.</string>
     <string name="section_capture_mode">Capture mode</string>

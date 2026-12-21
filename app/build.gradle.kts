@@ -13,7 +13,7 @@ android {
         applicationId = "com.lsfg.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
+        versionCode = 7
         versionName = "0.1.2"
 
         // ABI filtering is handled by the splits { abi } block below (which
@@ -115,7 +115,7 @@ android {
             externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
             // Installs next to the original app instead of replacing it.
             applicationIdSuffix = ".lsfg4"
-            versionNameSuffix = "-lsfg4-dev6" + if (project.hasProperty("withAccessibility")) "-full" else ""
+            versionNameSuffix = "-lsfg4-dev7" + if (project.hasProperty("withAccessibility")) "-full" else ""
         }
     }
 

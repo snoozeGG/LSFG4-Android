@@ -360,6 +360,12 @@ class SettingsDrawerOverlay(
             bypassListener?.onBypassChanged(!it)
         })
 
+        frameGenSection.addView(switchRow(
+            label = "Touch mode (adds ghosting)",
+            initial = initial.touchMode,
+        ) {
+            prefs.setTouchMode(it)
+        })
         if (DllReport.load(File(ctx.filesDir, "spirv"))?.lsfg40Translated == true) {
             frameGenSection.addView(switchRow(
                 label = "LSFG 4 (experimental)",
@@ -528,12 +534,6 @@ class SettingsDrawerOverlay(
 
         // ---- HUD & Overlay (FPS, frame graph, drawer edge) -----------------------------
         val hudSection = collapsibleSection(panel, "HUD & OVERLAY")
-        hudSection.addView(switchRow(
-            label = "Touch mode (80% overlay)",
-            initial = initial.touchMode,
-        ) {
-            prefs.setTouchMode(it)
-        })
         hudSection.addView(switchRow(
             label = "FPS counter",
             initial = initialFpsCounter,

@@ -5,7 +5,10 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Region
 import android.graphics.SurfaceTexture
+import android.hardware.input.InputManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Choreographer
@@ -21,6 +24,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.VsyncRefreshOverride
+import kotlin.math.roundToInt
 
 /**
  * Full-screen overlay that hosts a [TextureView] for the mirrored / LSFG-processed
@@ -54,6 +58,7 @@ class OverlayManager(private val ctx: Context) {
 
     private var root: FrameLayout? = null
     private var touchModeWatcher: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var controllerWatcher: InputManager.InputDeviceListener? = null
     private var textureView: TextureView? = null
     private var producerSurface: Surface? = null
     private var hostWindowManager: WindowManager? = null
@@ -321,7 +326,7 @@ class OverlayManager(private val ctx: Context) {
                 Gravity.TOP or Gravity.START,
             ).apply {
                 // Position just below the FPS text so both stay in the top-left cluster.
-                topMargin = 112
+                topMargin = (metrics.density * 72f).toInt()
                 leftMargin = 24
             },
         )
@@ -378,13 +383,23 @@ class OverlayManager(private val ctx: Context) {
         )
 
         wm.addView(layout, params)
-        touchModeWatcher = LsfgPreferences(ctx).watchTouchMode { on ->
-            val lp = layout.layoutParams as? WindowManager.LayoutParams ?: return@watchTouchMode
-            if (root !== layout || !layout.isAttachedToWindow) return@watchTouchMode
-            lp.alpha = overlayAlpha(useTrusted, on)
-            runCatching { wm.updateViewLayout(layout, lp) }
-                .onFailure { Log.w(TAG, "touch mode update failed", it) }
+        val applyTouchMode = { on: Boolean ->
+            val lp = layout.layoutParams as? WindowManager.LayoutParams
+            val alpha = overlayAlpha(useTrusted, on)
+            if (lp != null && root === layout && layout.isAttachedToWindow && lp.alpha != alpha) {
+                lp.alpha = alpha
+                runCatching { wm.updateViewLayout(layout, lp) }
+                    .onFailure { Log.w(TAG, "touch mode update failed", it) }
+            }
         }
+        touchModeWatcher = LsfgPreferences(ctx).watchTouchMode(applyTouchMode)
+        // A controller plugged in or removed mid-session changes the automatic choice.
+        val recheck = { applyTouchMode(LsfgPreferences(ctx).touchModeOn()) }
+        controllerWatcher = object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(deviceId: Int) = recheck()
+            override fun onInputDeviceRemoved(deviceId: Int) = recheck()
+            override fun onInputDeviceChanged(deviceId: Int) = recheck()
+        }.also { inputManager()?.registerInputDeviceListener(it, Handler(Looper.getMainLooper())) }
 
         // Mark the overlay's SurfaceControl with skipScreenshot so SurfaceFlinger
         // excludes it from virtual-display composition (MediaProjection) while still
@@ -456,7 +471,12 @@ class OverlayManager(private val ctx: Context) {
         val latencyMs = runCatching { NativeBridge.getAverageLatencyMs() }.getOrDefault(0.0)
         val text = "real ${"%.1f".format(capturedFps)} fps · total ${"%.1f".format(postedFps)} fps (latency: ${"%.1f".format(latencyMs)} ms · queue: ${"%.1f".format(queueMs)} ms)"
         val status = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
-        v.post { v.text = if (status.isEmpty()) text else "$text\n$status" }
+        v.post {
+            val alpha = (root?.layoutParams as? WindowManager.LayoutParams)?.alpha ?: 1f
+            val overlay = if (alpha < 1f) "Touch mode ON: game shows through ${((1f - alpha) * 100).roundToInt()}% (ghosting)"
+                else "Full overlay"
+            v.text = listOf(text, status, overlay).filter { it.isNotEmpty() }.joinToString("\n")
+        }
     }
 
     fun setFrameGraphVisible(visible: Boolean) {
@@ -514,12 +534,15 @@ class OverlayManager(private val ctx: Context) {
      */
     private fun overlayAlpha(trusted: Boolean, touchMode: Boolean): Float {
         if (trusted || !touchMode || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 1.0f
-        val im = ctx.getSystemService(Context.INPUT_SERVICE) as? android.hardware.input.InputManager
-        return im?.maximumObscuringOpacityForTouch ?: 0.8f
+        return inputManager()?.maximumObscuringOpacityForTouch ?: 0.8f
     }
+
+    private fun inputManager() = ctx.getSystemService(Context.INPUT_SERVICE) as? InputManager
 
     fun hide() {
         val r = root ?: return
+        controllerWatcher?.let { inputManager()?.unregisterInputDeviceListener(it) }
+        controllerWatcher = null
         touchModeWatcher?.let { LsfgPreferences(ctx).stopWatchingTouchMode(it) }
         touchModeWatcher = null
         insetsListener?.let { removeEmptyTouchableRegion(r, it) }
