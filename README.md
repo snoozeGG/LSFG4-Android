@@ -19,6 +19,8 @@ Frame generation for Android games, using the LSFG 4 model from **your own copy*
 
 ## How the models compare
 
+### Open-world RPG, 30 fps (v0.1.3-dev12)
+
 Three recordings of about 30 seconds in one open-world RPG on a Galaxy S25, with the same place and settings: game capped at 30 fps, 2×, Motion detail Medium (0.50), Shizuku capture, v0.1.3-dev12.
 
 | Average | LSFG 4 | 3.1 | 3.1 Fast |
@@ -34,6 +36,32 @@ Three recordings of about 30 seconds in one open-world RPG on a Galaxy S25, with
 These are **bad moments picked from every model**, not typical frames. When LSFG 4 fails it tends to fade or blur things, while the 3.1 models tend to split them in two.
 
 **How to read this:** it's one game on one phone, and other games and phones will differ. Fps, latency and GPU time come from the app's own counter. Its latency covers the app's own processing, not the total time from button press to screen. LSFG 4's share of screen time is low because of *Cleaner motion*, which is on by default and shows its generated frames only briefly. The last row was judged by eye, from 20 evenly spaced frames taken during camera turns.
+
+### Monster Hunter Rise, 40 fps (dev11)
+
+Three recordings of about 30 seconds in Monster Hunter Rise, also on a Galaxy S25, with the same place and settings: game capped at 40 fps, 2×, flow scale 0.50, Shizuku capture, with the **older dev11 build**, before the delay and Cleaner motion changes.
+
+| Average | LSFG 4 | 3.1 Fast | 3.1 |
+|---|---|---|---|
+| Game's real fps | 39 | 39 | 39 |
+| **Total fps** | **63** | **66** | **43** |
+| GPU time needed per real frame (about 25 ms available) | 24 ms | 21 ms | 40 ms |
+| Latency shown by the app | 42 ms | 40 ms | 61 ms |
+| Seconds marked TOO SLOW | 10 of 30 | 8 of 31 | 28 of 30 |
+| Turning frames with the character or weapon visibly broken | 0 of 20 | 8 of 20 | 6 of 20 |
+
+![The same view during a fast camera turn: LSFG 4 keeps the character solid, 3.1 Fast smears her weapon, 3.1 breaks up her upper body](docs/compare-2.jpg)
+
+<details>
+<summary>Two more comparisons</summary>
+
+![Second view: LSFG 4, 3.1 Fast and 3.1](docs/compare-1.jpg)
+
+![Third view: LSFG 4, 3.1 Fast and 3.1](docs/compare-3.jpg)
+
+</details>
+
+**How to read this:** the game ran at a higher cap here, so don't compare these numbers with the ones above. The fps, GPU time and latency come from the app's own counter, read once per second. The last row was judged by eye, from 20 evenly spaced frames taken during camera turns in each recording. The turns were similar but not identical: LSFG 4 had the slowest turn in the two extra comparisons and the fastest in the one shown first. Regular 3.1 couldn't keep up and skipped real frames, which makes its artifacts worse.
 
 ## Why `Lossless.dll` isn't included
 
