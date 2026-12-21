@@ -60,6 +60,8 @@ data class LsfgConfig(
     val queueDepth: Int,
     val autoEnabledApps: Set<String>,
     val trustedOverlay: Boolean,
+    /** Keep the overlay translucent enough for Android 12+ to let touches reach the game. */
+    val touchMode: Boolean,
 )
 
 enum class DrawerEdge(val prefValue: String) {
@@ -272,6 +274,7 @@ class LsfgPreferences(ctx: Context) {
         queueDepth = prefs.getInt(KEY_QUEUE_DEPTH, PacingDefaults.QUEUE_DEPTH).coerceIn(2, 6),
         autoEnabledApps = decodeAutoEnabledApps(prefs.getString(KEY_AUTO_ENABLED_APPS, null)),
         trustedOverlay = prefs.getBoolean(KEY_TRUSTED_OVERLAY, false),
+        touchMode = prefs.getBoolean(KEY_TOUCH_MODE, true),
     )
 
     fun getAutoEnabledApps(): Set<String> =
@@ -364,6 +367,20 @@ class LsfgPreferences(ctx: Context) {
     fun setVsyncSlackMs(value: Float) = prefs.edit().putFloat(KEY_VSYNC_SLACK_MS, value.coerceIn(1.0f, 5.0f)).apply()
     fun setQueueDepth(value: Int) = prefs.edit().putInt(KEY_QUEUE_DEPTH, value.coerceIn(2, 6)).apply()
 
+    fun setTouchMode(value: Boolean) = prefs.edit().putBoolean(KEY_TOUCH_MODE, value).apply()
+
+    /** Calls [onChange] on the main thread. Keep the result; pass it to [stopWatchingTouchMode]. */
+    fun watchTouchMode(onChange: (Boolean) -> Unit): android.content.SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+            if (key == KEY_TOUCH_MODE) onChange(p.getBoolean(KEY_TOUCH_MODE, true))
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
+    fun stopWatchingTouchMode(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+
     fun setTrustedOverlay(value: Boolean) = prefs.edit().putBoolean(KEY_TRUSTED_OVERLAY, value).apply()
 
     companion object {
@@ -415,6 +432,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_VSYNC_SLACK_MS = "pacing_vsync_slack_ms"
         private const val KEY_QUEUE_DEPTH = "pacing_queue_depth"
         private const val KEY_AUTO_ENABLED_APPS = "auto_enabled_apps"
+        private const val KEY_TOUCH_MODE = "touch_mode"
         private const val KEY_TRUSTED_OVERLAY = "trusted_overlay"
 
         private fun decodeAutoEnabledApps(raw: String?): Set<String> {

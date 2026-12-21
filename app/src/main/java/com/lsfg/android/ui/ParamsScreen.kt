@@ -643,6 +643,16 @@ fun OverlayDisplayScreen(nav: NavHostController) {
             Spacer(Modifier.height(4.dp))
             ToggleRow(
                 icon = Icons.Filled.TouchApp,
+                title = stringResource(R.string.param_touch_mode),
+                description = stringResource(R.string.param_touch_mode_desc),
+                checked = state.touchMode,
+                onCheckedChange = {
+                    prefs.setTouchMode(it)
+                    refreshConfigState(prefs)
+                },
+            )
+            if (com.lsfg.android.session.PermissionsHelper.hasAccessibilityService(ctx)) ToggleRow(
+                icon = Icons.Filled.TouchApp,
                 title = stringResource(R.string.param_trusted_overlay),
                 description = stringResource(R.string.param_trusted_overlay_desc),
                 checked = state.trustedOverlay,

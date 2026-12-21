@@ -13,7 +13,7 @@ android {
         applicationId = "com.lsfg.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
+        versionCode = 3
         versionName = "0.1.2"
 
         // ABI filtering is handled by the splits { abi } block below (which
@@ -107,7 +107,7 @@ android {
             isMinifyEnabled = false
             // Installs next to the original app instead of replacing it.
             applicationIdSuffix = ".lsfg4"
-            versionNameSuffix = "-lsfg4-dev2"
+            versionNameSuffix = "-lsfg4-dev3"
         }
     }
 

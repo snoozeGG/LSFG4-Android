@@ -53,6 +53,7 @@ import com.lsfg.android.prefs.VsyncRefreshOverride
 class OverlayManager(private val ctx: Context) {
 
     private var root: FrameLayout? = null
+    private var touchModeWatcher: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var textureView: TextureView? = null
     private var producerSurface: Surface? = null
     private var hostWindowManager: WindowManager? = null
@@ -178,7 +179,7 @@ class OverlayManager(private val ctx: Context) {
             gravity = Gravity.TOP or Gravity.START
             x = 0
             y = 0
-            alpha = 1.0f
+            alpha = overlayAlpha(useTrusted, prefs.touchMode)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -377,6 +378,13 @@ class OverlayManager(private val ctx: Context) {
         )
 
         wm.addView(layout, params)
+        touchModeWatcher = LsfgPreferences(ctx).watchTouchMode { on ->
+            val lp = layout.layoutParams as? WindowManager.LayoutParams ?: return@watchTouchMode
+            if (root !== layout || !layout.isAttachedToWindow) return@watchTouchMode
+            lp.alpha = overlayAlpha(useTrusted, on)
+            runCatching { wm.updateViewLayout(layout, lp) }
+                .onFailure { Log.w(TAG, "touch mode update failed", it) }
+        }
 
         // Mark the overlay's SurfaceControl with skipScreenshot so SurfaceFlinger
         // excludes it from virtual-display composition (MediaProjection) while still
@@ -498,8 +506,21 @@ class OverlayManager(private val ctx: Context) {
         }
     }
 
+    /**
+     * Android 12+ drops touches that pass through another app's overlay when it is more opaque
+     * than the system limit (0.8), even with an empty touchable region. Only an accessibility
+     * overlay is exempt. The cost of staying under the limit is that the game shows through faintly.
+     */
+    private fun overlayAlpha(trusted: Boolean, touchMode: Boolean): Float {
+        if (trusted || !touchMode || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 1.0f
+        val im = ctx.getSystemService(Context.INPUT_SERVICE) as? android.hardware.input.InputManager
+        return im?.maximumObscuringOpacityForTouch ?: 0.8f
+    }
+
     fun hide() {
         val r = root ?: return
+        touchModeWatcher?.let { LsfgPreferences(ctx).stopWatchingTouchMode(it) }
+        touchModeWatcher = null
         insetsListener?.let { removeEmptyTouchableRegion(r, it) }
         insetsListener = null
         internalInsetsListener?.let { removeEmptyInternalInsets(r, it) }
