@@ -213,6 +213,9 @@ object NativeBridge {
     /** Whether frame generation asks to run ahead of the game on the GPU. Applies at the next initContext. */
     external fun setGpuPriority(high: Boolean)
 
+    /** LSFG 4: show generated frames for one refresh only. Applies at once. */
+    external fun setCleanMotion(enabled: Boolean)
+
     /**
      * Hot-apply pacing parameters to the running render loop without tearing
      * down the Vulkan context. `targetFpsCap` = 0 means no cap. Safe to call

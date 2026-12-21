@@ -51,6 +51,10 @@ public:
     // One generated frame between the previous and current real frames.
     void record_output(const LSFG::Core::CommandBuffer &cmd, size_t parity, size_t index);
 
+    // Where a generated frame sits between the previous (0) and the current (1) real frame.
+    // Recorded commands pick it up. The GPU must be idle.
+    void set_position(const LSFG::Core::Device &device, size_t index, float position);
+
     [[nodiscard]] uint32_t levels() const { return levels_; }
     [[nodiscard]] size_t prepass_dispatches() const { return prepass_[0].size(); }
 
@@ -70,6 +74,8 @@ private:
     LSFG::Core::DescriptorPool pool_;
     std::vector<LSFG::Core::Image> internal_;
     std::vector<LSFG::Core::Buffer> constants_;
+    bool hdr_ = false;
+    float invFlowScale_ = 1.F;
     std::array<std::vector<Pass>, 2> prepass_;
     std::array<std::vector<Pass>, 2> outputs_;
 };

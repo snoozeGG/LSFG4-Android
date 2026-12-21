@@ -271,6 +271,11 @@ Java_com_lsfg_android_session_NativeBridge_setAntiArtifacts(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_lsfg_android_session_NativeBridge_setCleanMotion(JNIEnv *, jobject, jboolean enabled) {
+    lsfg_android::setCleanMotion(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_lsfg_android_session_NativeBridge_setGpuPriority(JNIEnv *, jobject, jboolean high) {
     LSFG::GpuPriority::wanted.store(high == JNI_TRUE);
 }

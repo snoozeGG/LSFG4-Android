@@ -141,6 +141,7 @@ void setBypass(bool bypass);
 
 // Toggle suppression of generated frames for high-delta frame pairs.
 void setAntiArtifacts(bool enabled);
+void setCleanMotion(bool enabled);
 
 // Report the display's vsync period in nanoseconds (e.g. 16_666_666 for a
 // 60 Hz display, 8_333_333 for 120 Hz). When set to a positive value the

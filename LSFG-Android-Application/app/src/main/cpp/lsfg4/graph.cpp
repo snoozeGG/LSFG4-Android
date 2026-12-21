@@ -195,6 +195,8 @@ Graph::Graph(Vulkan &vk, const Core::Image &in0, const Core::Image &in1,
         .resolutionInvScale = vk.flowScale,
         .timestamp = 0.5F,
     };
+    hdr_ = hdr;
+    invFlowScale_ = vk.flowScale;
     constants_.reserve(count + 1);
     constants_.emplace_back(vk.device, defaults, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     for (size_t i = 0; i < count; ++i) {
@@ -427,6 +429,17 @@ void Graph::record_prepass(const Core::CommandBuffer &cmd, size_t parity) {
     auto &passes = prepass_.at(parity % 2);
     for (size_t i = 0; i < passes.size(); i += passes[i].batch)
         record_batch(cmd, &passes[i], passes[i].batch);
+}
+
+void Graph::set_position(const Core::Device &device, size_t index, float position) {
+    // Only the last pass of each output reads this.
+    Constants c{
+        .advancedColorKind = hdr_ ? 2U : 0U,
+        .hdrSupport = hdr_ ? 1U : 0U,
+        .resolutionInvScale = invFlowScale_,
+        .timestamp = position,
+    };
+    constants_.at(index + 1).update(device, c);
 }
 
 void Graph::record_output(const Core::CommandBuffer &cmd, size_t parity, size_t index) {

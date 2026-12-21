@@ -472,6 +472,15 @@ class SettingsDrawerOverlay(
         })
 
         frameGenSection.addView(sectionSpacer(6))
+        if (lsfg4Available) {
+            frameGenSection.addView(switchRow(
+                label = "Cleaner motion (LSFG 4)",
+                initial = initial.cleanMotion,
+            ) {
+                prefs.setCleanMotion(it)
+                NativeBridge.setCleanMotion(it)
+            })
+        }
         frameGenSection.addView(switchRow(
             label = "Touch mode (adds ghosting)",
             initial = initial.touchMode,

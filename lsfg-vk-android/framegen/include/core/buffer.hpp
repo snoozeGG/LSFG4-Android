@@ -48,6 +48,14 @@ namespace LSFG::Core {
             construct(device, data, usage);
         }
 
+        /// Replace the contents. The GPU must be done with the buffer.
+        ///
+        /// @throws LSFG::vulkan_error if the memory can't be mapped.
+        template<typename T>
+        void update(const Core::Device& device, const T& data) const {
+            write(device, reinterpret_cast<const void*>(&data), sizeof(T));
+        }
+
         /// Get the Vulkan handle.
         [[nodiscard]] auto handle() const { return *this->buffer; }
         /// Get the size of the buffer.
@@ -61,6 +69,7 @@ namespace LSFG::Core {
         ~Buffer() = default;
     private:
         void construct(const Core::Device& device, const void* data, VkBufferUsageFlags usage);
+        void write(const Core::Device& device, const void* data, size_t bytes) const;
 
         std::shared_ptr<VkBuffer> buffer;
         std::shared_ptr<VkDeviceMemory> memory;

@@ -84,3 +84,20 @@ void Buffer::construct(const Core::Device& device, const void* data, VkBufferUsa
         }
     );
 }
+
+void Buffer::write(const Core::Device& device, const void* data, size_t bytes) const {
+    void* mapped{};
+    const auto res = vkMapMemory(device.handle(), *this->memory, 0, VK_WHOLE_SIZE, 0, &mapped);
+    if (res != VK_SUCCESS || mapped == nullptr)
+        throw LSFG::vulkan_error(res, "Failed to map memory for Vulkan buffer");
+    std::copy_n(reinterpret_cast<const uint8_t*>(data), std::min(bytes, this->size),
+        static_cast<uint8_t*>(mapped));
+    // The memory may be cached rather than coherent.
+    const VkMappedMemoryRange range{
+        .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+        .memory = *this->memory,
+        .size = VK_WHOLE_SIZE,
+    };
+    vkFlushMappedMemoryRanges(device.handle(), 1, &range);
+    vkUnmapMemory(device.handle(), *this->memory);
+}

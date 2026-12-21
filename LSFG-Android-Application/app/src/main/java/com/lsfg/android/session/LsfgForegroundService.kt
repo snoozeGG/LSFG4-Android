@@ -384,6 +384,7 @@ class LsfgForegroundService : Service() {
                 )
                 val rc = runCatching {
                     NativeBridge.setGpuPriority(cfg.gpuPriority)
+                    NativeBridge.setCleanMotion(cfg.cleanMotion)
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
                         width = w,
@@ -702,6 +703,7 @@ class LsfgForegroundService : Service() {
                 )
                 val rc = runCatching {
                     NativeBridge.setGpuPriority(cfg.gpuPriority)
+                    NativeBridge.setCleanMotion(cfg.cleanMotion)
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
                         width = targetW,

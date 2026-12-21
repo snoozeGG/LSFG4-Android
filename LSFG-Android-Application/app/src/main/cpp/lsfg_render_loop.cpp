@@ -14,6 +14,7 @@
 #include "lsfg4/lsfg_4_0.hpp"
 
 #include <sys/resource.h>
+#include <algorithm>
 #include <volk.h>
 
 #include <android/log.h>
@@ -289,6 +290,8 @@ struct State {
     std::atomic<int64_t> outlierRatioMicro{4000000}; // ratio * 1e6, default 4.0
     std::atomic<int64_t> vsyncSlackNs{2'000'000};    // default 2 ms
     std::atomic<int> queueDepth{4};
+    // LSFG 4: show generated frames for one refresh only, so their flaws are on screen less.
+    std::atomic<bool> cleanMotion{true};
 };
 
 State g{};
@@ -495,6 +498,34 @@ bool shouldSuppressGeneratedFrames(const AhbImage &prev, const AhbImage &cur) {
 
 // Up to this queue depth (every preset but Smooth) delay matters more than showing every frame.
 constexpr int kLowDelayQueueDepth = 4;
+
+// How long a generated frame stays on screen with "Cleaner motion": one display refresh, less a
+// margin so the next frame makes the following one. Zero when it shares the time evenly.
+std::chrono::nanoseconds generatedHold() {
+    if (!g.lsfg4 || !g.cleanMotion.load(std::memory_order_relaxed)) return {};
+    const int64_t period = g.vsyncPeriodNs.load(std::memory_order_relaxed);
+    return std::chrono::nanoseconds((period > 0 ? period : 8'333'333) - 1'500'000);
+}
+
+// Where each generated frame belongs between the two real ones, so that movement stays even
+// although the frames aren't shown equally long.
+std::vector<float> generatedPositions() {
+    const size_t n = g.outputs.size();
+    std::vector<float> positions(n);
+    const int64_t period = g.vsyncPeriodNs.load(std::memory_order_relaxed);
+    const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed));
+    const bool brief = generatedHold().count() > 0 && source > 0;
+    for (size_t i = 0; i < n; ++i) {
+        const double even = static_cast<double>(i + 1) / static_cast<double>(n + 1);
+        double at = even;
+        if (brief) {
+            const double shown = static_cast<double>(period > 0 ? period : 8'333'333) * static_cast<double>(n - i);
+            at = std::clamp(1.0 - shown / source, even, 0.9);
+        }
+        positions[i] = static_cast<float>(at);
+    }
+    return positions;
+}
 
 // Sleep until `deadline`, but if we know the display's vsync period, nudge
 // the target to a vsync boundary. `lastPostedAt` is the wall time of the most
@@ -1873,11 +1904,15 @@ void workerThread() {
             std::unique_lock<std::mutex> lock(g.mu);
             g.pendingCv.wait(lock, []{ return g.stopRequested || !g.pending.empty(); });
             if (g.stopRequested && g.pending.empty()) return;
-            // More than one frame waiting means we are at least a whole frame behind the game.
-            // Take the newest and stay current; working through the backlog would keep that
-            // delay for good. Deep queues (the Smooth preset) ask for every frame instead.
+            // Too many frames waiting means we are behind the game. Skip to a newer one and stay
+            // current; working through the backlog would keep that delay for good. Deep queues (the Smooth preset) ask for every frame instead.
             if (g.queueDepth.load(std::memory_order_relaxed) <= kLowDelayQueueDepth) {
-                while (g.pending.size() > 1) {
+                // A skipped frame doubles the movement LSFG has to bridge, so allow one to wait
+                // unless the work takes longer than the game needs per frame.
+                const int64_t work = g.workNs.load(std::memory_order_relaxed);
+                const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
+                const size_t allowed = source > 0 && work > source + source / 10 ? 1 : 2;
+                while (g.pending.size() > allowed) {
                     AHardwareBuffer_release(g.pending.front().ahb);
                     g.pending.pop_front();
                 }
@@ -2006,7 +2041,7 @@ void workerThread() {
             std::vector<int> outSems;  // empty
             try {
                 if (g.lsfg4)
-                    LSFG_4_0::present();
+                    LSFG_4_0::present(generatedPositions());
                 else if (g.performanceMode)
                     LSFG_3_1P::presentContext(g.framegenCtxId, /*inSem*/ -1, outSems);
                 else
@@ -2201,6 +2236,8 @@ void workerThread() {
                 if (lowDelay && source.count() > 0 && interval > source) interval = source;
                 const auto slotCount = static_cast<int64_t>(g.outputs.size() + 1);
                 auto gap = interval / slotCount;
+                const auto hold = generatedHold();
+                if (lowDelay && hold.count() > 0 && gap > hold) gap = hold;
                 if (!lowDelay) {
                     const auto left = captureInterval - (State::Clock::now() - frameWorkStartedAt);
                     gap = std::max(left, State::Clock::duration::zero()) / slotCount;
@@ -2491,6 +2528,7 @@ std::string getEngineStatus() {
     std::snprintf(buf, sizeof(buf), " · flow %.2f · x%d", 1.0 / static_cast<double>(g.flowScale), g.multiplier + 1);
     s += buf;
     if (LSFG::GpuPriority::granted.load()) s += " · priority";
+    if (model == 40 && g.cleanMotion.load(std::memory_order_relaxed)) s += " · clean";
     const double work = static_cast<double>(g.workNs.load(std::memory_order_relaxed)) / 1e6;
     const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed)) / 1e6;
     if (work > 0 && source > 0) {
@@ -2787,6 +2825,8 @@ uint32_t getRecentPostIntervalsNs(int64_t *outIntervalsNs, uint32_t cap) {
 void setBypass(bool bypass) {
     g.bypass.store(bypass, std::memory_order_relaxed);
 }
+
+void setCleanMotion(bool enabled) { g.cleanMotion.store(enabled, std::memory_order_relaxed); }
 
 void setAntiArtifacts(bool enabled) {
     g.antiArtifacts.store(enabled, std::memory_order_relaxed);

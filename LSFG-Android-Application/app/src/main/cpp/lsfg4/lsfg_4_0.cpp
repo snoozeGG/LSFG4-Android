@@ -13,6 +13,7 @@
 #include "core/image.hpp"
 #include "core/instance.hpp"
 
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -34,6 +35,7 @@ struct Session {
     // The work of a frame only depends on which input is the new one, so each side is
     // recorded once: the prepass, then one buffer per generated frame.
     std::vector<Core::CommandBuffer> recorded[2];
+    std::vector<float> positions;
     std::optional<Core::Fence> fence;
     uint64_t frame = 0;
 };
@@ -118,11 +120,18 @@ void initialize(uint64_t deviceUUID, bool isHdr, float flowScale,
     if (!s.fence->wait(s.vk.device)) throw std::runtime_error("LSFG 4 initialization timed out");
 }
 
-void present() {
+void present(const std::vector<float> &positions) {
     if (!session || !session->graph) throw std::logic_error("LSFG 4 is not initialized");
     auto &s = *session;
     if (s.fence && !s.fence->wait(s.vk.device)) throw std::runtime_error("LSFG 4 frame timed out");
     s.commands.clear();
+    // Skip changes too small to see; the buffers are only written while the GPU is idle.
+    s.positions.resize(s.outputs.size(), -1.F);
+    for (size_t i = 0; i < s.outputs.size() && i < positions.size(); ++i) {
+        if (std::abs(positions[i] - s.positions[i]) < 0.02F) continue;
+        s.graph->set_position(s.vk.device, i, positions[i]);
+        s.positions[i] = positions[i];
+    }
     s.fence.emplace(s.vk.device);
 
     const size_t parity = s.frame % 2;

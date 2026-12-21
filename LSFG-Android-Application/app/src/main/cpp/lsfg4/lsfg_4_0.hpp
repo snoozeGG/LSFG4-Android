@@ -23,7 +23,8 @@ void initialize(uint64_t deviceUUID, bool isHdr, float flowScale,
                 VkExtent2D extent, VkFormat format);
 
 // Generates every output from the newest real frame, alternating in0 and in1.
-void present();
+// positions says where each one sits between the previous (0) and the newest (1) real frame.
+void present(const std::vector<float> &positions);
 void waitIdle();
 void finalize();
 
