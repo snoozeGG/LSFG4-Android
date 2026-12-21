@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
+#include <algorithm>
 #include <volk.h>
 
 #include "lsfg_4_0.hpp"
@@ -155,8 +156,10 @@ void present(const std::vector<float> &positions) {
             cmd.end();
         }
     }
-    for (size_t i = 0; i < work.size(); ++i) {
-        const bool last = i + 1 == work.size();
+    // Adaptive mode asks for fewer frames than there are outputs; run only those.
+    const size_t count = 1 + std::min(positions.size(), s.outputs.size());
+    for (size_t i = 0; i < count; ++i) {
+        const bool last = i + 1 == count;
         work[i].submit(s.vk.device.getComputeQueue(), last ? s.fence : std::nullopt);
     }
     ++s.frame;

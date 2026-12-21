@@ -87,6 +87,20 @@
              extends android.app.Service. Lint cannot resolve the parent across
              the AAR boundary and flags Instantiatable; suppress the false positive. -->
         <service
+            android:name=".session.SessionTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="LSFG 4"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+        </service>
+
+        <service
             android:name=".session.RootCaptureService"
             android:exported="false"
             tools:ignore="Instantiatable" />

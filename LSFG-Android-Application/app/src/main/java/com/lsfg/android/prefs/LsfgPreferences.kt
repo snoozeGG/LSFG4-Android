@@ -64,7 +64,58 @@ data class LsfgConfig(
     val trustedOverlay: Boolean,
     /** Keep the overlay translucent enough for Android 12+ to let touches reach the game. */
     val touchMode: Boolean,
-)
+    /** Adaptive frame generation: aim for [adaptiveTargetFps] instead of a fixed multiplier. */
+    val adaptiveEnabled: Boolean = false,
+    val adaptiveTargetFps: Int = 60,
+    /** The floating icon while playing. */
+    val iconOpacity: Float = 1f,
+    val iconSizeDp: Int = 48,
+    val iconFadeWhenIdle: Boolean = true,
+    /** Hide the icon while a controller is connected; hold L3 + R3 to open the menu instead. */
+    val hideIconWithController: Boolean = false,
+    val fpsCounterStyle: FpsCounterStyle = FpsCounterStyle.DETAILED,
+    val fpsCounterCorner: ScreenCorner = ScreenCorner.TOP_LEFT,
+    /** Remember frame generation settings for each game. */
+    val perGameSettings: Boolean = false,
+) {
+    /** Adaptive mode needs LSFG 4; with 3.1 the fixed multiplier applies. */
+    fun adaptiveActive(): Boolean = adaptiveEnabled && lsfg4Enabled
+
+    /**
+     * How many frames per real frame the engine makes room for. In adaptive mode the number
+     * varies, and a gap without a real frame needs one more, so this covers the target from a
+     * game running at 20 fps.
+     */
+    fun engineMultiplier(): Int =
+        if (adaptiveActive()) ((adaptiveTargetFps + 19) / 20 + 1).coerceIn(2, 8) else multiplier
+}
+
+enum class FpsCounterStyle(val prefValue: String) {
+    SIMPLE("simple"),
+    DETAILED("detailed");
+
+    companion object {
+        fun fromPref(value: String?): FpsCounterStyle = values().firstOrNull { it.prefValue == value } ?: DETAILED
+    }
+}
+
+enum class ScreenCorner(val prefValue: String, val label: String) {
+    TOP_LEFT("top_left", "Top left"),
+    TOP_RIGHT("top_right", "Top right"),
+    BOTTOM_LEFT("bottom_left", "Bottom left"),
+    BOTTOM_RIGHT("bottom_right", "Bottom right");
+
+    companion object {
+        fun fromPref(value: String?): ScreenCorner = values().firstOrNull { it.prefValue == value } ?: TOP_LEFT
+    }
+}
+
+/** One-tap settings in the in-game menu. */
+enum class QuickPreset(val label: String) {
+    QUALITY("Quality"),
+    BALANCED("Balanced"),
+    BATTERY("Battery"),
+}
 
 enum class DrawerEdge(val prefValue: String) {
     LEFT("left"),
@@ -279,7 +330,119 @@ class LsfgPreferences(ctx: Context) {
         autoEnabledApps = decodeAutoEnabledApps(prefs.getString(KEY_AUTO_ENABLED_APPS, null)),
         trustedOverlay = prefs.getBoolean(KEY_TRUSTED_OVERLAY, false),
         touchMode = touchModeOn(),
+        adaptiveEnabled = prefs.getBoolean(KEY_ADAPTIVE, false),
+        adaptiveTargetFps = prefs.getInt(KEY_ADAPTIVE_TARGET, 60).coerceIn(30, 240),
+        iconOpacity = prefs.getFloat(KEY_ICON_OPACITY, 1f).coerceIn(0.15f, 1f),
+        iconSizeDp = prefs.getInt(KEY_ICON_SIZE, 48).coerceIn(32, 72),
+        iconFadeWhenIdle = prefs.getBoolean(KEY_ICON_FADE, true),
+        hideIconWithController = prefs.getBoolean(KEY_ICON_HIDE_CONTROLLER, false),
+        fpsCounterStyle = FpsCounterStyle.fromPref(prefs.getString(KEY_FPS_STYLE, null)),
+        fpsCounterCorner = ScreenCorner.fromPref(prefs.getString(KEY_FPS_CORNER, null)),
+        perGameSettings = prefs.getBoolean(KEY_PER_GAME, false),
     )
+
+    fun setAdaptiveEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_ADAPTIVE, value).apply()
+    fun setAdaptiveTargetFps(value: Int) = prefs.edit().putInt(KEY_ADAPTIVE_TARGET, value.coerceIn(30, 240)).apply()
+    fun setIconOpacity(value: Float) = prefs.edit().putFloat(KEY_ICON_OPACITY, value.coerceIn(0.15f, 1f)).apply()
+    fun setIconSizeDp(value: Int) = prefs.edit().putInt(KEY_ICON_SIZE, value.coerceIn(32, 72)).apply()
+    fun setIconFadeWhenIdle(value: Boolean) = prefs.edit().putBoolean(KEY_ICON_FADE, value).apply()
+    fun setHideIconWithController(value: Boolean) = prefs.edit().putBoolean(KEY_ICON_HIDE_CONTROLLER, value).apply()
+    fun setFpsCounterStyle(value: FpsCounterStyle) = prefs.edit().putString(KEY_FPS_STYLE, value.prefValue).apply()
+    fun setFpsCounterCorner(value: ScreenCorner) = prefs.edit().putString(KEY_FPS_CORNER, value.prefValue).apply()
+    fun setPerGameSettings(value: Boolean) = prefs.edit().putBoolean(KEY_PER_GAME, value).apply()
+
+    /** Frame generation settings of one preset; the caller restarts the engine. */
+    fun applyPreset(preset: QuickPreset) {
+        val e = prefs.edit().putBoolean(KEY_LSFG_ENABLED, true).putBoolean(KEY_ADAPTIVE, false).putInt(KEY_MULTIPLIER, 2)
+        when (preset) {
+            QuickPreset.QUALITY -> e.putBoolean(KEY_LSFG4, true).putFloat(KEY_FLOW_SCALE, 0.75f).putBoolean(KEY_CLEAN_MOTION, true)
+            QuickPreset.BALANCED -> e.putBoolean(KEY_LSFG4, true).putFloat(KEY_FLOW_SCALE, 0.5f).putBoolean(KEY_CLEAN_MOTION, true)
+            QuickPreset.BATTERY -> e.putBoolean(KEY_LSFG4, false).putBoolean(KEY_PERF, true).putFloat(KEY_FLOW_SCALE, 0.25f)
+        }
+        e.apply()
+    }
+
+    // --- Per-game settings -----------------------------------------------------------------
+
+    private val profiles: SharedPreferences =
+        ctx.applicationContext.getSharedPreferences(PROFILES_FILE, Context.MODE_PRIVATE)
+
+    fun hasProfile(pkg: String): Boolean = profiles.contains(pkg)
+
+    /** Saves the current frame generation settings for [pkg]. */
+    fun saveProfile(pkg: String) {
+        val o = org.json.JSONObject()
+        for (k in PROFILE_KEYS) {
+            when (val v = prefs.all[k]) { null -> Unit; else -> o.put(k, v) }
+        }
+        profiles.edit().putString(pkg, o.toString()).apply()
+    }
+
+    /** Loads the settings saved for [pkg]. Returns false when there are none. */
+    fun applyProfile(pkg: String): Boolean {
+        val o = runCatching { org.json.JSONObject(profiles.getString(pkg, null) ?: return false) }.getOrNull() ?: return false
+        val e = prefs.edit()
+        for (k in PROFILE_KEYS) {
+            if (!o.has(k)) continue
+            when (val v = o.get(k)) {
+                is Boolean -> e.putBoolean(k, v)
+                is Int -> if (k == KEY_FLOW_SCALE) e.putFloat(k, v.toFloat()) else e.putInt(k, v)
+                is Double -> e.putFloat(k, v.toFloat())
+                is Float -> e.putFloat(k, v)
+            }
+        }
+        e.commit()
+        return true
+    }
+
+    fun forgetProfile(pkg: String) = profiles.edit().remove(pkg).apply()
+
+    // --- Backup ------------------------------------------------------------------------------
+
+    /** All settings and per-game settings as JSON. Leaves out the DLL and what depends on it. */
+    fun exportJson(): String {
+        val settings = org.json.JSONObject()
+        for ((k, v) in prefs.all) {
+            if (k in NOT_EXPORTED || v == null) continue
+            val t = when (v) { is Boolean -> "b"; is Int -> "i"; is Long -> "l"; is Float -> "f"; is String -> "s"; else -> continue }
+            settings.put(k, org.json.JSONObject().put("t", t).put("v", v))
+        }
+        val games = org.json.JSONObject()
+        for ((k, v) in profiles.all) if (v is String) games.put(k, v)
+        return org.json.JSONObject()
+            .put("app", "LSFG 4 Android").put("format", 1)
+            .put("settings", settings).put("games", games)
+            .toString(2)
+    }
+
+    /** Replaces settings with those in [json]. Returns how many were read; throws if it isn't a backup. */
+    fun importJson(json: String): Int {
+        val root = org.json.JSONObject(json)
+        require(root.optString("app") == "LSFG 4 Android") { "This isn't an LSFG 4 Android settings file." }
+        val settings = root.getJSONObject("settings")
+        val e = prefs.edit()
+        var n = 0
+        for (k in settings.keys()) {
+            if (k in NOT_EXPORTED || !k.matches(Regex("[a-z0-9_]{1,64}"))) continue
+            val item = settings.optJSONObject(k) ?: continue
+            when (item.optString("t")) {
+                "b" -> e.putBoolean(k, item.getBoolean("v"))
+                "i" -> e.putInt(k, item.getInt("v"))
+                "l" -> e.putLong(k, item.getLong("v"))
+                "f" -> e.putFloat(k, item.getDouble("v").toFloat())
+                "s" -> e.putString(k, item.getString("v"))
+                else -> continue
+            }
+            n++
+        }
+        e.commit()
+        root.optJSONObject("games")?.let { games ->
+            val pe = profiles.edit()
+            for (k in games.keys()) pe.putString(k, games.getString(k))
+            pe.apply()
+        }
+        return n
+    }
 
     fun getAutoEnabledApps(): Set<String> =
         decodeAutoEnabledApps(prefs.getString(KEY_AUTO_ENABLED_APPS, null))
@@ -385,6 +548,15 @@ class LsfgPreferences(ctx: Context) {
         return listener
     }
 
+    /** Calls [onChange] on the main thread when the FPS counter's style or corner changes. */
+    fun watchFpsCounter(onChange: (FpsCounterStyle, ScreenCorner) -> Unit): android.content.SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_FPS_STYLE || key == KEY_FPS_CORNER) load().let { onChange(it.fpsCounterStyle, it.fpsCounterCorner) }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
     fun stopWatchingTouchMode(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
 
@@ -392,6 +564,16 @@ class LsfgPreferences(ctx: Context) {
 
     companion object {
         private const val FILE = "lsfg_prefs"
+        private const val PROFILES_FILE = "lsfg_game_profiles"
+        private const val KEY_ADAPTIVE = "adaptive"
+        private const val KEY_ADAPTIVE_TARGET = "adaptive_target_fps"
+        private const val KEY_ICON_OPACITY = "icon_opacity"
+        private const val KEY_ICON_SIZE = "icon_size_dp"
+        private const val KEY_ICON_FADE = "icon_fade_idle"
+        private const val KEY_ICON_HIDE_CONTROLLER = "icon_hide_controller"
+        private const val KEY_FPS_STYLE = "fps_counter_style"
+        private const val KEY_FPS_CORNER = "fps_counter_corner"
+        private const val KEY_PER_GAME = "per_game_settings"
         private const val KEY_DLL_URI = "dll_uri"
         private const val KEY_DLL_NAME = "dll_name"
         private const val KEY_SHADERS_READY = "shaders_ready"
@@ -447,5 +629,12 @@ class LsfgPreferences(ctx: Context) {
             if (raw.isNullOrEmpty()) return emptySet()
             return raw.split('\n').mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toSet()
         }
+        /** Frame generation settings that per-game settings cover. */
+        private val PROFILE_KEYS = listOf(
+            "lsfg_enabled", "multiplier", "flow_scale", "performance", "lsfg4_enabled",
+            "clean_motion", "adaptive", "adaptive_target_fps",
+        )
+        /** The DLL belongs to the user's install and the rest depends on it. */
+        private val NOT_EXPORTED = setOf("dll_uri", "dll_name", "shaders_ready", "legal_accepted")
     }
 }

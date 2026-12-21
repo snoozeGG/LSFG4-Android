@@ -63,6 +63,9 @@ class OverlayManager(private val ctx: Context) {
     private var producerSurface: Surface? = null
     private var hostWindowManager: WindowManager? = null
     private var fpsView: TextView? = null
+    @Volatile private var fpsStyle = com.lsfg.android.prefs.FpsCounterStyle.DETAILED
+    private var fpsCorner = com.lsfg.android.prefs.ScreenCorner.TOP_LEFT
+    private var fpsWatcher: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var graphView: FrameGraphView? = null
     private var benchmarkPanel: LinearLayout? = null
     private var benchmarkLabel: TextView? = null
@@ -393,6 +396,14 @@ class OverlayManager(private val ctx: Context) {
             }
         }
         touchModeWatcher = LsfgPreferences(ctx).watchTouchMode(applyTouchMode)
+        LsfgPreferences(ctx).load().let {
+            fpsStyle = it.fpsCounterStyle
+            placeFpsCounter(it.fpsCounterCorner)
+        }
+        fpsWatcher = LsfgPreferences(ctx).watchFpsCounter { style, corner ->
+            fpsStyle = style
+            placeFpsCounter(corner)
+        }
         // A controller plugged in or removed mid-session changes the automatic choice.
         val recheck = { applyTouchMode(LsfgPreferences(ctx).touchModeOn()) }
         controllerWatcher = object : InputManager.InputDeviceListener {
@@ -424,6 +435,7 @@ class OverlayManager(private val ctx: Context) {
         root = layout
         fpsView = fps
         graphView = graph
+        placeFpsCounter(fpsCorner)
         benchmarkPanel = benchPanel
         benchmarkLabel = benchLabel
         benchmarkBar = benchBar
@@ -474,6 +486,30 @@ class OverlayManager(private val ctx: Context) {
         }
     }
 
+    /** Moves the FPS counter, and the frame graph with it, to a corner of the screen. */
+    private fun placeFpsCounter(corner: com.lsfg.android.prefs.ScreenCorner) {
+        fpsCorner = corner
+        val fps = fpsView ?: return
+        val density = ctx.resources.displayMetrics.density
+        val top = corner == com.lsfg.android.prefs.ScreenCorner.TOP_LEFT || corner == com.lsfg.android.prefs.ScreenCorner.TOP_RIGHT
+        val left = corner == com.lsfg.android.prefs.ScreenCorner.TOP_LEFT || corner == com.lsfg.android.prefs.ScreenCorner.BOTTOM_LEFT
+        val gravity = (if (top) Gravity.TOP else Gravity.BOTTOM) or (if (left) Gravity.START else Gravity.END)
+        (fps.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.gravity = gravity
+            lp.setMargins(24, 24, 24, 24)
+            fps.layoutParams = lp
+        }
+        fps.gravity = if (left) Gravity.START else Gravity.END
+        graphView?.let { g ->
+            (g.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.gravity = gravity
+                val gap = (density * 72f).toInt()
+                lp.setMargins(24, if (top) gap else 24, 24, if (top) 24 else gap)
+                g.layoutParams = lp
+            }
+        }
+    }
+
     fun setFpsVisible(visible: Boolean) {
         fpsView?.post { fpsView?.visibility = if (visible) View.VISIBLE else View.GONE }
     }
@@ -484,6 +520,12 @@ class OverlayManager(private val ctx: Context) {
         val latencyMs = runCatching { NativeBridge.getAverageLatencyMs() }.getOrDefault(0.0)
         val text = "real ${"%.1f".format(capturedFps)} fps · total ${"%.1f".format(postedFps)} fps (latency: ${"%.1f".format(latencyMs)} ms · queue: ${"%.1f".format(queueMs)} ms)"
         val status = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
+        if (fpsStyle == com.lsfg.android.prefs.FpsCounterStyle.SIMPLE) {
+            // Real fps → what reaches the screen; a problem with capture still shows.
+            val simple = "${capturedFps.roundToInt()} → ${postedFps.roundToInt()} fps"
+            v.post { v.text = listOf(simple, captureError.chunked(70).joinToString("\n")).filter { it.isNotEmpty() }.joinToString("\n") }
+            return
+        }
         v.post {
             val alpha = (root?.layoutParams as? WindowManager.LayoutParams)?.alpha ?: 1f
             val overlay = if (alpha < 1f) "Touch mode ON: game shows through ${((1f - alpha) * 100).roundToInt()}% (ghosting)"
@@ -558,6 +600,8 @@ class OverlayManager(private val ctx: Context) {
         controllerWatcher = null
         touchModeWatcher?.let { LsfgPreferences(ctx).stopWatchingTouchMode(it) }
         touchModeWatcher = null
+        fpsWatcher?.let { LsfgPreferences(ctx).stopWatchingTouchMode(it) }
+        fpsWatcher = null
         insetsListener?.let { removeEmptyTouchableRegion(r, it) }
         insetsListener = null
         internalInsetsListener?.let { removeEmptyInternalInsets(r, it) }

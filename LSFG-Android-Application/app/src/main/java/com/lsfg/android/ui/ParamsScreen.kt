@@ -1,5 +1,6 @@
 package com.lsfg.android.ui
 
+import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -137,7 +138,29 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
             }
             Spacer(Modifier.height(16.dp))
 
-            ValueSlider(
+            ToggleRow(
+                icon = Icons.Filled.Timeline,
+                title = "Adaptive",
+                description = "Aim for a target fps instead of a fixed multiplier, like Adaptive mode in Lossless Scaling. Needs LSFG 4; with 3.1 the multiplier is used.",
+                checked = state.adaptiveEnabled,
+                onCheckedChange = {
+                    prefs.setAdaptiveEnabled(it)
+                    refreshConfigState(prefs)
+                },
+            )
+            if (state.adaptiveActive()) ValueSlider(
+                title = "Target fps",
+                valueDisplay = "${state.adaptiveTargetFps} fps",
+                description = "Frames per second to reach. Set it at or below your screen's refresh rate.",
+                value = state.adaptiveTargetFps.toFloat(),
+                range = 30f..240f,
+                steps = 41,
+                leadingIcon = Icons.Filled.Timeline,
+                onValueChange = {
+                    prefs.setAdaptiveTargetFps((it / 5f).roundToInt() * 5)
+                    refreshConfigState(prefs)
+                },
+            ) else ValueSlider(
                 title = stringResource(R.string.param_multiplier),
                 valueDisplay = "${state.multiplier}×",
                 description = stringResource(R.string.param_multiplier_desc),

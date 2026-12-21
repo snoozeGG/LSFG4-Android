@@ -10,6 +10,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Upload
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +42,25 @@ fun SettingsScreen(nav: NavHostController) {
     val prefs = remember { LsfgPreferences(ctx) }
     val state by produceConfigState(prefs).collectAsState()
     val report = remember(state.shadersReady) { DllReport.load(java.io.File(ctx.filesDir, "spirv")) }
+    val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(prefs.exportJson().toByteArray()) }
+        }.isSuccess
+        Toast.makeText(ctx, if (ok) "Settings saved" else "Couldn't save the file", Toast.LENGTH_SHORT).show()
+    }
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val result = runCatching {
+            val text = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+            prefs.importJson(text)
+        }
+        Toast.makeText(
+            ctx,
+            result.fold({ "Loaded $it settings" }, { it.message ?: "This isn't an LSFG 4 Android settings file." }),
+            Toast.LENGTH_LONG,
+        ).show()
+    }
 
     Column(
         modifier = Modifier
@@ -58,7 +82,9 @@ fun SettingsScreen(nav: NavHostController) {
         }
         NavRow(
             Icons.Filled.Timeline, "Frame generation",
-            if (state.lsfgEnabled) "$model, ${state.multiplier}×, flow scale ${"%.2f".format(state.flowScale)}" else "Off",
+            if (!state.lsfgEnabled) "Off"
+            else if (state.adaptiveActive()) "$model, adaptive ${state.adaptiveTargetFps} fps, flow scale ${"%.2f".format(state.flowScale)}"
+            else "$model, ${state.multiplier}×, flow scale ${"%.2f".format(state.flowScale)}",
         ) { nav.navigate(Routes.PARAMS_FRAMEGEN_PACING) }
         NavRow(
             Icons.Filled.Layers, "Overlay and touch",
@@ -93,5 +119,17 @@ fun SettingsScreen(nav: NavHostController) {
                 else -> "Ready"
             },
         ) { nav.navigate(if (state.legalAccepted) Routes.DLL else Routes.LEGAL) }
+        Text(
+            "Backup",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        NavRow(Icons.Filled.Upload, "Export settings", "Save all settings and per-game settings to a file. Lossless.dll isn't included.") {
+            exportFile.launch("lsfg4-android-settings.json")
+        }
+        NavRow(Icons.Filled.Download, "Import settings", "Load a file you exported. Replaces the current settings.") {
+            importFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+        }
     }
 }

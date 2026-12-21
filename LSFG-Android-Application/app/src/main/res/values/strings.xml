@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">LSFG Android</string>
     <string name="accessibility_service_label">LSFG Touch Passthrough</string>
-    <string name="accessibility_service_description">Forwards touch events from the LSFG overlay to the underlying app so you can interact with games while the frame-generation overlay is visible.</string>
+    <string name="accessibility_service_description">Lets the frame-generation overlay work with touch games and open its in-game menu when you hold L3 + R3 on a controller. To spot that shortcut it sees button and key presses; it doesn\'t store or send them.</string>
 
     <string name="notif_channel_session">LSFG Session</string>
     <string name="notif_session_title">LSFG session active</string>

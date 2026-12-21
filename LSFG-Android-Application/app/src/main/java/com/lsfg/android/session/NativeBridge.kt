@@ -216,6 +216,9 @@ object NativeBridge {
     /** LSFG 4: show generated frames for one refresh only. Applies at once. */
     external fun setCleanMotion(enabled: Boolean)
 
+    /** Adaptive frame generation: output rate to aim for, 0 for the fixed multiplier. Applies at once. */
+    external fun setAdaptiveTarget(hz: Int)
+
     /**
      * Hot-apply pacing parameters to the running render loop without tearing
      * down the Vulkan context. `targetFpsCap` = 0 means no cap. Safe to call

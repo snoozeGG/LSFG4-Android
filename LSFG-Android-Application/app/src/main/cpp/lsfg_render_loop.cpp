@@ -292,6 +292,10 @@ struct State {
     std::atomic<int> queueDepth{4};
     // LSFG 4: show generated frames for one refresh only, so their flaws are on screen less.
     std::atomic<bool> cleanMotion{true};
+    // Adaptive frame generation: the output rate to aim for, 0 when off. Generated frames are
+    // placed where each display tick falls between two real frames, so their number varies.
+    std::atomic<int> adaptiveHz{0};
+    double adaptivePhase = 0.0; // next tick, in real-frame gaps from the previous real frame
 };
 
 State g{};
@@ -525,6 +529,38 @@ std::vector<float> generatedPositions() {
         positions[i] = static_cast<float>(at);
     }
     return positions;
+}
+
+
+// Adaptive mode: which moments between the previous (0) and the newest (1) real frame are shown
+// in this gap, one per display tick at the target rate. Returns the generated positions;
+// `showReal` says whether a tick lands on the new real frame itself.
+std::vector<float> planAdaptive(int targetHz, size_t capacity, bool &showReal) {
+    std::vector<float> generated;
+    showReal = true;
+    const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed));
+    if (targetHz <= 0 || source <= 0) return generated;
+    const double step = 1e9 / static_cast<double>(targetHz) / source;
+    if (step >= 1.0) { // the game is already as fast as the target
+        g.adaptivePhase = step;
+        return generated;
+    }
+    // A reset after a hitch or a change in the game's pace.
+    if (!(g.adaptivePhase > 0.0) || g.adaptivePhase > 1.0 + step) g.adaptivePhase = step;
+    showReal = false;
+    // A tick close to the new real frame shows that frame; it beats a generated one. The margin
+    // also keeps rounding from pushing such a tick into the next gap.
+    const double snap = step * 0.2;
+    for (; g.adaptivePhase <= 1.0 + snap; g.adaptivePhase += step) {
+        if (std::abs(1.0 - g.adaptivePhase) <= snap) showReal = true;
+        else generated.push_back(static_cast<float>(g.adaptivePhase));
+    }
+    g.adaptivePhase -= 1.0;
+    // More ticks than outputs (a very slow game): keep the latest ones.
+    if (generated.size() > capacity)
+        generated.erase(generated.begin(), generated.end() - static_cast<std::ptrdiff_t>(capacity));
+    if (generated.empty()) showReal = true;
+    return generated;
 }
 
 // Sleep until `deadline`, but if we know the display's vsync period, nudge
@@ -2039,9 +2075,17 @@ void workerThread() {
         if (runFramegen) {
             // No semaphores in this minimal path — synchronous via queue idle.
             std::vector<int> outSems;  // empty
+            const int adaptiveHz = g.adaptiveHz.load(std::memory_order_relaxed);
+            bool adaptiveReal = true;
+            std::vector<float> adaptivePositions;
+            // Adaptive needs LSFG 4, which can make frames at any position; LSFG 3.1 (also when
+            // LSFG 4 failed to start) keeps the fixed multiplier.
+            const bool adaptive = adaptiveHz > 0 && g.lsfg4;
+            if (adaptive && !suppressGeneratedFrames)
+                adaptivePositions = planAdaptive(adaptiveHz, g.outputs.size(), adaptiveReal);
             try {
                 if (g.lsfg4)
-                    LSFG_4_0::present(generatedPositions());
+                    LSFG_4_0::present(adaptive ? adaptivePositions : generatedPositions());
                 else if (g.performanceMode)
                     LSFG_3_1P::presentContext(g.framegenCtxId, /*inSem*/ -1, outSems);
                 else
@@ -2214,7 +2258,24 @@ void workerThread() {
             prevCaptureTimestampNs = pendingFrame.captureTimestampNs;
             havePrevCaptureTimestamp = pendingFrame.captureTimestampNs > 0;
 
-            if (suppressGeneratedFrames) {
+            size_t generatedShown = g.outputs.size();
+            if (adaptive && !suppressGeneratedFrames) {
+                // One frame per display tick: the generated ones in order, then the real one if a
+                // tick lands on it. LSFG 4 made exactly these.
+                std::vector<const AhbImage *> shown;
+                for (size_t i = 0; i < adaptivePositions.size(); ++i) shown.push_back(&g.outputs[i]);
+                generatedShown = shown.size();
+                if (adaptiveReal || shown.empty()) shown.push_back(&g.inSlot[newSlot]);
+                const auto tick = std::chrono::nanoseconds(1'000'000'000LL / adaptiveHz);
+                for (size_t i = 0; i < shown.size(); ++i) {
+                    timedBlit(*shown[i]);
+                    if (i + 1 == shown.size()) break;
+                    // Stop waiting when a new capture is in: it brings newer moments to show.
+                    std::unique_lock<std::mutex> lock(g.mu);
+                    g.pendingCv.wait_until(lock, State::Clock::now() + tick,
+                        []{ return g.stopRequested || !g.pending.empty(); });
+                }
+            } else if (suppressGeneratedFrames) {
                 // Very large inter-frame changes make LSFG's occlusion/flow mask
                 // unreliable, most visibly on third-person characters during
                 // quick camera pans. Advance framegen to keep its internal frame
@@ -2261,7 +2322,7 @@ void workerThread() {
             }
 
             if (!suppressGeneratedFrames) {
-                g.generatedFrames.fetch_add(g.outputs.size(), std::memory_order_relaxed);
+                g.generatedFrames.fetch_add(generatedShown, std::memory_order_relaxed);
             }
             g.presentsDone++;  // keep our slot indexing in sync with framegen's frameIdx
 
@@ -2528,7 +2589,8 @@ std::string getEngineStatus() {
     std::snprintf(buf, sizeof(buf), " · flow %.2f · x%d", 1.0 / static_cast<double>(g.flowScale), g.multiplier + 1);
     s += buf;
     if (LSFG::GpuPriority::granted.load()) s += " · priority";
-    if (model == 40 && g.cleanMotion.load(std::memory_order_relaxed)) s += " · clean";
+    if (const int hz = g.adaptiveHz.load(std::memory_order_relaxed); hz > 0 && model == 40) s += " · adaptive " + std::to_string(hz);
+    else if (model == 40 && g.cleanMotion.load(std::memory_order_relaxed)) s += " · clean";
     const double work = static_cast<double>(g.workNs.load(std::memory_order_relaxed)) / 1e6;
     const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed)) / 1e6;
     if (work > 0 && source > 0) {
@@ -2827,6 +2889,11 @@ void setBypass(bool bypass) {
 }
 
 void setCleanMotion(bool enabled) { g.cleanMotion.store(enabled, std::memory_order_relaxed); }
+
+void setAdaptiveTarget(int hz) {
+    // The worker thread owns adaptivePhase and resets it itself when it no longer fits.
+    g.adaptiveHz.store(hz > 0 ? std::clamp(hz, 10, 240) : 0, std::memory_order_relaxed);
+}
 
 void setAntiArtifacts(bool enabled) {
     g.antiArtifacts.store(enabled, std::memory_order_relaxed);

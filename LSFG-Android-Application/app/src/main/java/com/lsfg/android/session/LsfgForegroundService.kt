@@ -43,6 +43,9 @@ import java.util.concurrent.TimeUnit
  *   5. Launch the target app + re-assert overlay z-order.
  */
 class LsfgForegroundService : Service() {
+    /** The game of this session, for per-game settings. */
+    private var sessionPackage: String? = null
+
 
     private var projection: MediaProjection? = null
     private var capture: CaptureEngine? = null
@@ -180,6 +183,13 @@ class LsfgForegroundService : Service() {
         // images — SIGSEGV on the next access. This was the "stop overlay
         // crashes when settings stop applying" symptom.
         shuttingDown = true
+        isRunning = false
+        SessionTileService.refresh(this)
+        // Per-game settings: keep what the user changed during play for next time.
+        sessionPackage?.let { pkg ->
+            val p = LsfgPreferences(this)
+            if (p.load().perGameSettings) p.saveProfile(pkg)
+        }
         stopBenchmarkProgressPoller()
         // Wait on the latch instead of polling — frees the Main thread looper
         // to deliver pending input events instead of sleeping in 20 ms ticks.
@@ -253,6 +263,14 @@ class LsfgForegroundService : Service() {
             intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
         }
         val targetPkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE)
+        sessionPackage = targetPkg
+        isRunning = true
+        SessionTileService.refresh(this)
+        // Per-game settings: this game's saved settings replace the current ones for the session.
+        if (targetPkg != null && !benchmarkRequestedFrom(intent)) {
+            val p = LsfgPreferences(this)
+            if (p.load().perGameSettings && p.applyProfile(targetPkg)) LsfgLog.i(TAG, "per-game settings loaded for $targetPkg")
+        }
         val initialFpsCounter = intent.getBooleanExtra(EXTRA_FPS_COUNTER, false)
         benchmarkRequested = intent.getBooleanExtra(EXTRA_BENCHMARK_REQUESTED, false)
         benchmarkStarted = false
@@ -385,11 +403,12 @@ class LsfgForegroundService : Service() {
                 val rc = runCatching {
                     NativeBridge.setGpuPriority(cfg.gpuPriority)
                     NativeBridge.setCleanMotion(cfg.cleanMotion)
+                    NativeBridge.setAdaptiveTarget(if (cfg.adaptiveActive()) cfg.adaptiveTargetFps else 0)
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
                         width = w,
                         height = h,
-                        multiplier = cfg.multiplier,
+                        multiplier = cfg.engineMultiplier(),
                         flowScale = cfg.flowScale,
                         lsfg4 = cfg.lsfg4Enabled,
                         performance = cfg.performanceMode,
@@ -704,11 +723,12 @@ class LsfgForegroundService : Service() {
                 val rc = runCatching {
                     NativeBridge.setGpuPriority(cfg.gpuPriority)
                     NativeBridge.setCleanMotion(cfg.cleanMotion)
+                    NativeBridge.setAdaptiveTarget(if (cfg.adaptiveActive()) cfg.adaptiveTargetFps else 0)
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
                         width = targetW,
                         height = targetH,
-                        multiplier = cfg.multiplier,
+                        multiplier = cfg.engineMultiplier(),
                         flowScale = cfg.flowScale,
                         lsfg4 = cfg.lsfg4Enabled,
                         performance = cfg.performanceMode,
@@ -1041,6 +1061,13 @@ class LsfgForegroundService : Service() {
          *  hook callback; cleared lazily by the UI when acknowledged. */
         @Volatile
         var lastBenchmarkReport: File? = null
+
+        /** True between the start of a session and its end; read by the quick settings tile. */
+        @Volatile
+        var isRunning = false
+            private set
+
+        private fun benchmarkRequestedFrom(intent: Intent) = intent.getBooleanExtra(EXTRA_BENCHMARK_REQUESTED, false)
 
         const val ACTION_START = "com.lsfg.android.action.START_SESSION"
         const val ACTION_STOP = "com.lsfg.android.action.STOP_SESSION"

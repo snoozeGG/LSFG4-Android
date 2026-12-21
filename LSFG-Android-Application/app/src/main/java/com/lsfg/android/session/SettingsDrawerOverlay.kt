@@ -43,6 +43,12 @@ import com.lsfg.android.prefs.OverlayMode
 import com.lsfg.android.prefs.PacingDefaults
 import com.lsfg.android.prefs.PacingPreset
 import com.lsfg.android.prefs.VsyncRefreshOverride
+import com.lsfg.android.prefs.FpsCounterStyle
+import com.lsfg.android.prefs.QuickPreset
+import com.lsfg.android.prefs.ScreenCorner
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import java.io.File
 
 /**
@@ -97,6 +103,29 @@ class SettingsDrawerOverlay(
     private var frameGraphListener: FrameGraphListener? = null
     private var liveParamsListener: LiveParamsListener? = null
     private var initialFpsCounter: Boolean = false
+    private var frameGenSwitch: Switch? = null
+    private var iconImage: ImageView? = null
+    /** Icon opacity while playing, and what it fades to when left alone. */
+    private var iconRestAlpha = 1f
+    private var iconAlpha = 1f
+    private var iconFadeWhenIdle = true
+    private var hideIconWithController = false
+    private var iconHidden = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val fadeIcon = Runnable { animateIconAlpha(iconRestAlpha * IDLE_ALPHA_FACTOR) }
+    private val iconCheck = object : Runnable {
+        override fun run() {
+            updateIconHidden()
+            mainHandler.postDelayed(this, 2000)
+        }
+    }
+    private var longPressDone = false
+    private val longPress = Runnable {
+        if (!iconDragMoved) {
+            longPressDone = true
+            togglePause()
+        }
+    }
     private var initialFrameGraph: Boolean = false
 
     /** 0 = collapsed, 1 = fully expanded. During drag this tracks the finger. */
@@ -175,7 +204,11 @@ class SettingsDrawerOverlay(
         edgeStripWidthPx = dp(16)
         handleWidthPx = dp(5)
         handleHeightPx = dp(68)
-        iconSizePx = dp(48)
+        iconSizePx = dp(prefs.iconSizeDp)
+        iconRestAlpha = prefs.iconOpacity
+        iconAlpha = iconRestAlpha
+        iconFadeWhenIdle = prefs.iconFadeWhenIdle
+        hideIconWithController = prefs.hideIconWithController
         panelWidthPx = minOf(dp(340), (screenW * 0.85f).toInt())
         panelHeightPx = minOf(dp(340), (screenH * 0.85f).toInt())
         panelMarginPx = dp(12)
@@ -263,14 +296,23 @@ class SettingsDrawerOverlay(
             iconButton = icon
             rootLayout.addView(icon, iconButtonLayoutParams())
             attachIconButtonBehavior(icon)
+            icon.alpha = iconAlpha
         }
 
         runCatching { wm.addView(rootLayout, lp) }
             .onFailure { Log.w(TAG, "addView failed", it) }
+        active = this
+        if (entryMode == OverlayMode.ICON_BUTTON) {
+            showPausedLook(!prefs.lsfgEnabled)
+            scheduleIconFade()
+            mainHandler.post(iconCheck)
+        }
     }
 
     fun hide() {
         val r = root ?: return
+        if (active === this) active = null
+        mainHandler.removeCallbacksAndMessages(null)
         val wm = hostWindowManager
         settleAnimator?.cancel()
         settleAnimator = null
@@ -352,6 +394,8 @@ class SettingsDrawerOverlay(
 
         // ---- Frame Generation (expanded by default so drawer shows content on first open) ----
         val frameGenSection = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val fixedBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val adaptiveBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(frameGenSection)
 
         frameGenSection.addView(switchRow(
@@ -362,6 +406,19 @@ class SettingsDrawerOverlay(
             prefs.setLsfgEnabled(it)
             // Invert for the bypass plumbing: on = frame gen active, off = bypass raw capture.
             bypassListener?.onBypassChanged(!it)
+            showPausedLook(!it)
+        }.also { frameGenSwitch = (it as LinearLayout).getChildAt(1) as Switch })
+        frameGenSection.addView(hint("Hold the floating icon to pause or resume."))
+
+        frameGenSection.addView(miniHeader("Presets"))
+        frameGenSection.addView(actionChipRow(QuickPreset.values().map { it.label }) { i ->
+            val preset = QuickPreset.values()[i]
+            Log.i(TAG, "live: preset=$preset")
+            prefs.applyPreset(preset)
+            bypassListener?.onBypassChanged(false)
+            liveParamsListener?.onParamsChanged()
+            rebuildPanel()
+            Toast.makeText(ctx, "${preset.label} preset", Toast.LENGTH_SHORT).show()
         })
 
         val lsfg4Available = DllReport.load(File(ctx.filesDir, "spirv"))?.lsfg40Translated == true
@@ -385,13 +442,28 @@ class SettingsDrawerOverlay(
             typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
             text = "${initial.multiplier}×"
         }
-        frameGenSection.addView(
+        frameGenSection.addView(segmentedRow(
+            initial = initial.adaptiveEnabled,
+            options = listOf(false to "Fixed", true to "Adaptive"),
+        ) {
+            Log.i(TAG, "live: adaptive=$it")
+            prefs.setAdaptiveEnabled(it)
+            fixedBox.visibility = if (it) View.GONE else View.VISIBLE
+            adaptiveBox.visibility = if (it) View.VISIBLE else View.GONE
+            liveParamsListener?.onParamsChanged()
+        })
+        frameGenSection.addView(fixedBox)
+        frameGenSection.addView(adaptiveBox)
+        buildAdaptiveControls(adaptiveBox, prefs, initial)
+        fixedBox.visibility = if (initial.adaptiveEnabled) View.GONE else View.VISIBLE
+        adaptiveBox.visibility = if (initial.adaptiveEnabled) View.VISIBLE else View.GONE
+        fixedBox.addView(
             sliderRow(
                 labelText = "Frame multiplier",
                 valueView = multiplierValue,
             ),
         )
-        frameGenSection.addView(SeekBar(ctx).apply {
+        fixedBox.addView(SeekBar(ctx).apply {
             max = 6
             progress = (initial.multiplier - 2).coerceIn(0, 6)
             progressDrawable = buildSeekTrack()
@@ -474,7 +546,7 @@ class SettingsDrawerOverlay(
         frameGenSection.addView(sectionSpacer(6))
         if (lsfg4Available) {
             frameGenSection.addView(switchRow(
-                label = "Cleaner motion (LSFG 4)",
+                label = "Cleaner motion (LSFG 4, Fixed)",
                 initial = initial.cleanMotion,
             ) {
                 prefs.setCleanMotion(it)
@@ -498,6 +570,14 @@ class SettingsDrawerOverlay(
         panel.addView(divider())
 
         val moreSection = collapsibleSection(panel, "MORE OPTIONS")
+        moreSection.addView(switchRow(
+            label = "Remember settings for this game",
+            initial = initial.perGameSettings,
+        ) {
+            prefs.setPerGameSettings(it)
+            // Start from what is set now; changes during play are saved when the session ends.
+            if (it) initial.targetPackage?.let { pkg -> prefs.saveProfile(pkg) }
+        })
         moreSection.addView(switchRow(
             label = "HDR mode",
             initial = initial.hdrMode,
@@ -561,7 +641,17 @@ class SettingsDrawerOverlay(
         }
 
         // ---- HUD & Overlay (FPS, frame graph, drawer edge) -----------------------------
-        val hudSection = collapsibleSection(panel, "GRAPH & HANDLE")
+        val hudSection = collapsibleSection(panel, "HUD & ICON")
+        hudSection.addView(miniHeader("FPS counter"))
+        hudSection.addView(segmentedRow(
+            initial = initial.fpsCounterStyle,
+            options = listOf(FpsCounterStyle.SIMPLE to "Simple", FpsCounterStyle.DETAILED to "Detailed"),
+        ) { prefs.setFpsCounterStyle(it) })
+        hudSection.addView(segmentedRow(
+            initial = initial.fpsCounterCorner,
+            options = ScreenCorner.values().map { it to it.label.replace(" ", "\n") },
+        ) { prefs.setFpsCounterCorner(it) })
+        if (entryMode == OverlayMode.ICON_BUTTON) buildIconControls(hudSection, prefs, initial)
         hudSection.addView(switchRow(
             label = "Frame pacing graph",
             initial = initialFrameGraph,
@@ -670,7 +760,7 @@ class SettingsDrawerOverlay(
         }
         val entryAlpha = (1f - p).coerceIn(0f, 1f)
         handleView?.alpha = entryAlpha
-        iconButton?.alpha = entryAlpha
+        iconButton?.alpha = entryAlpha * iconAlpha
         expanded = p >= 0.99f
         // Stop the pulse as soon as the drawer starts opening — no point burning invalidate
         // cycles on a handle the user has already grabbed. Resume when fully collapsed.
@@ -748,6 +838,97 @@ class SettingsDrawerOverlay(
         panelContainer?.visibility = View.GONE
         runCatching { wm.updateViewLayout(r, lp) }
             .onFailure { Log.w(TAG, "collapseWindowIfNeeded failed", it) }
+        iconHidden = false
+        updateIconHidden()
+        scheduleIconFade()
+    }
+
+    // --- icon: fade, pause, hiding with a controller ---------------------------------------
+
+    private fun animateIconAlpha(to: Float) {
+        iconAlpha = to
+        if (progress == 0f) iconButton?.animate()?.alpha(to)?.setDuration(400)?.start()
+    }
+
+    private fun wakeIcon() {
+        mainHandler.removeCallbacks(fadeIcon)
+        iconButton?.animate()?.cancel()
+        iconAlpha = iconRestAlpha
+        if (progress == 0f) iconButton?.alpha = iconRestAlpha
+    }
+
+    private fun scheduleIconFade() {
+        mainHandler.removeCallbacks(fadeIcon)
+        if (iconFadeWhenIdle && entryMode == OverlayMode.ICON_BUTTON) mainHandler.postDelayed(fadeIcon, IDLE_FADE_MS)
+    }
+
+    /** Pauses or resumes frame generation without opening the menu. */
+    private fun togglePause() {
+        val prefs = LsfgPreferences(ctx)
+        val on = !prefs.load().lsfgEnabled
+        prefs.setLsfgEnabled(on)
+        bypassListener?.onBypassChanged(!on)
+        frameGenSwitch?.let { if (it.isChecked != on) it.isChecked = on }
+        showPausedLook(!on)
+        iconButton?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        Toast.makeText(ctx, if (on) "Frame generation on" else "Frame generation paused. Hold the icon to resume.", Toast.LENGTH_SHORT).show()
+    }
+
+    /** A grey icon while frame generation is paused. */
+    private fun showPausedLook(paused: Boolean) {
+        iconImage?.colorFilter = if (paused) android.graphics.ColorMatrixColorFilter(
+            android.graphics.ColorMatrix().apply { setSaturation(0f) },
+        ) else null
+    }
+
+    /**
+     * With "Hide with a controller" the icon goes away while a controller is connected and the
+     * accessibility service can see its buttons, so the menu still opens with L3 + R3.
+     */
+    private fun updateIconHidden() {
+        val r = root ?: return
+        if (entryMode != OverlayMode.ICON_BUTTON || progress > 0f) return
+        val hide = hideIconWithController && Controllers.connected() && LsfgAccessibilityService.instance != null
+        if (hide == iconHidden) return
+        iconHidden = hide
+        r.visibility = if (hide) View.INVISIBLE else View.VISIBLE
+        val lp = params ?: return
+        lp.flags = if (hide) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        runCatching { hostWindowManager?.updateViewLayout(r, lp) }
+    }
+
+    /** L3 + R3 held on a controller: open the menu, or close it. */
+    fun toggleFromController() {
+        if (root == null) return
+        if (progress > 0.5f) {
+            animateTo(0f)
+            return
+        }
+        val r = root ?: return
+        if (iconHidden) {
+            iconHidden = false
+            r.visibility = View.VISIBLE
+            params?.let { lp ->
+                lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                runCatching { hostWindowManager?.updateViewLayout(r, lp) }
+            }
+        }
+        expandWindow()
+        animateTo(1f)
+    }
+
+    /** Rebuilds the menu so it shows settings changed all at once, as by a preset. */
+    private fun rebuildPanel() {
+        val r = root ?: return
+        val old = panelContainer ?: return
+        val index = r.indexOfChild(old)
+        r.removeView(old)
+        val fresh = buildPanel()
+        panelContainer = fresh
+        r.addView(fresh, index, panelLayoutParams())
+        fresh.visibility = if (progress > 0f) View.VISIBLE else View.GONE
+        applyPanelProgress(fresh, progress)
     }
 
     /**
@@ -1742,6 +1923,139 @@ class SettingsDrawerOverlay(
         return row
     }
 
+    private fun hint(text: String) = TextView(ctx).apply {
+        this.text = text
+        setTextColor(COLOR_ON_SURFACE_MUTED)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setPadding(0, 0, 0, dp(8))
+    }
+
+    private fun valueChip(text: String) = TextView(ctx).apply {
+        setTextColor(COLOR_PRIMARY)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
+        this.text = text
+    }
+
+    /** A slider over [steps] values. [onMove] runs while dragging, [onDone] when released. */
+    private fun steppedSlider(steps: Int, initial: Int, onMove: (Int) -> Unit, onDone: (Int) -> Unit) = SeekBar(ctx).apply {
+        max = steps - 1
+        progress = initial.coerceIn(0, steps - 1)
+        progressDrawable = buildSeekTrack()
+        thumb = buildSeekThumb()
+        splitTrack = false
+        var dragging = false
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                onMove(p)
+                if (!dragging) onDone(p)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                dragging = false
+                onDone(progress)
+            }
+        })
+    }
+
+    /** Buttons that each do something once, with no lasting selection. */
+    private fun actionChipRow(labels: List<String>, onClick: (Int) -> Unit): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        labels.forEachIndexed { i, label ->
+            val btn = Button(ctx).apply {
+                text = label
+                isAllCaps = false
+                setTextColor(COLOR_ON_SURFACE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(10).toFloat()
+                    setColor(COLOR_CHIP_BG)
+                }
+                minHeight = dp(40)
+                stateListAnimator = null
+                setOnClickListener { onClick(i) }
+            }
+            row.addView(btn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = if (i == 0) 0 else dp(6)
+            })
+        }
+        return row
+    }
+
+    /** Adaptive mode: the output rate to aim for, from 30 fps to the display's refresh rate. */
+    private fun buildAdaptiveControls(parent: LinearLayout, prefs: LsfgPreferences, initial: com.lsfg.android.prefs.LsfgConfig) {
+        @Suppress("DEPRECATION")
+        val refresh = (hostWindowManager?.defaultDisplay?.refreshRate ?: 60f).toInt().coerceIn(60, 240)
+        val targets = (30..refresh step 5).toList()
+        val value = valueChip("${initial.adaptiveTargetFps.coerceAtMost(refresh)} fps")
+        parent.addView(sliderRow("Target fps", value))
+        var applied = initial.adaptiveTargetFps
+        parent.addView(steppedSlider(
+            targets.size,
+            targets.indexOfFirst { it >= initial.adaptiveTargetFps }.let { if (it < 0) targets.size - 1 else it },
+            onMove = { value.text = "${targets[it]} fps" },
+            onDone = {
+                val fps = targets[it]
+                if (fps == applied) return@steppedSlider
+                val before = prefs.load().engineMultiplier()
+                prefs.setAdaptiveTargetFps(fps)
+                applied = fps
+                Log.i(TAG, "live: adaptive target=$fps")
+                NativeBridge.setAdaptiveTarget(fps)
+                // More frames per real one than there is room for: restart with more.
+                if (prefs.load().engineMultiplier() != before) liveParamsListener?.onParamsChanged()
+            },
+        ))
+        parent.addView(hint("Makes as many frames as it takes to reach the target. Needs LSFG 4; with 3.1 the Fixed multiplier is used."))
+    }
+
+    private fun buildIconControls(parent: LinearLayout, prefs: LsfgPreferences, initial: com.lsfg.android.prefs.LsfgConfig) {
+        parent.addView(miniHeader("Floating icon"))
+        val opacity = valueChip("${(initial.iconOpacity * 100).toInt()}%")
+        parent.addView(sliderRow("Opacity", opacity))
+        val opacitySteps = (15..100 step 5).toList()
+        parent.addView(steppedSlider(
+            opacitySteps.size,
+            opacitySteps.indexOfFirst { it >= (initial.iconOpacity * 100).toInt() }.coerceAtLeast(0),
+            onMove = { opacity.text = "${opacitySteps[it]}%" },
+            onDone = {
+                iconRestAlpha = opacitySteps[it] / 100f
+                prefs.setIconOpacity(iconRestAlpha)
+                iconAlpha = iconRestAlpha
+            },
+        ))
+        val size = valueChip("${initial.iconSizeDp} dp")
+        parent.addView(sliderRow("Size", size))
+        val sizes = (32..72 step 4).toList()
+        parent.addView(steppedSlider(
+            sizes.size,
+            sizes.indexOfFirst { it >= initial.iconSizeDp }.coerceAtLeast(0),
+            onMove = { size.text = "${sizes[it]} dp" },
+            onDone = {
+                prefs.setIconSizeDp(sizes[it])
+                iconSizePx = dp(sizes[it])
+                iconButton?.layoutParams = iconButtonLayoutParams()
+            },
+        ))
+        parent.addView(switchRow("Fade when not touched", initial.iconFadeWhenIdle) {
+            prefs.setIconFadeWhenIdle(it)
+            iconFadeWhenIdle = it
+        })
+        parent.addView(switchRow("Hide while a controller is connected", initial.hideIconWithController) {
+            prefs.setHideIconWithController(it)
+            hideIconWithController = it
+        })
+        parent.addView(hint(
+            if (LsfgAccessibilityService.instance != null) "Hold L3 + R3 (press both sticks) to open or close this menu."
+            else "Needs the app's accessibility service, which lets it see controller buttons. Then hold L3 + R3 (press both sticks) to open or close this menu.",
+        ))
+    }
+
     private fun sliderRow(labelText: String, valueView: TextView): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2117,6 +2431,7 @@ class SettingsDrawerOverlay(
         // matching the icon the user sees on the home screen. No disc /
         // background — the drawable already includes the rounded mask.
         val iconView = ImageView(ctx).apply {
+            iconImage = this
             setImageResource(com.lsfg.android.R.drawable.lsfg_app_icon)
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
@@ -2145,6 +2460,9 @@ class SettingsDrawerOverlay(
         icon.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    wakeIcon()
+                    longPressDone = false
+                    mainHandler.postDelayed(longPress, LONG_PRESS_MS)
                     iconDragStartRawX = ev.rawX
                     iconDragStartRawY = ev.rawY
                     iconDragStartX = iconX
@@ -2159,6 +2477,7 @@ class SettingsDrawerOverlay(
                         iconDragMoved = true
                     }
                     if (iconDragMoved) {
+                        mainHandler.removeCallbacks(longPress)
                         iconX = (iconDragStartX + dx.toInt()).coerceIn(0, (screenW - iconSizePx).coerceAtLeast(0))
                         iconY = (iconDragStartY + dy.toInt()).coerceIn(0, (screenH - iconSizePx).coerceAtLeast(0))
                         if (!iconDragFramePending) {
@@ -2169,7 +2488,12 @@ class SettingsDrawerOverlay(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (iconDragMoved) {
+                    mainHandler.removeCallbacks(longPress)
+                    scheduleIconFade()
+                    if (longPressDone) {
+                        // Held to pause or resume; don't open the menu as well.
+                        longPressDone = false
+                    } else if (iconDragMoved) {
                         // Cancel any in-flight drag-frame callback so it doesn't
                         // race with the snap-to-edge updateViewLayout below.
                         if (iconDragFramePending) {
@@ -2329,12 +2653,20 @@ class SettingsDrawerOverlay(
     }
 
     companion object {
+        /** The menu of the running session, for the controller shortcut. */
+        @Volatile
+        var active: SettingsDrawerOverlay? = null
+            private set
+        private const val IDLE_FADE_MS = 4000L
+        private const val IDLE_ALPHA_FACTOR = 0.35f
+        private const val LONG_PRESS_MS = 600L
         private const val TAG = "SettingsDrawer"
 
         // Brand palette (matches ui/theme/Color.kt dark scheme)
         private const val COLOR_PRIMARY = 0xFF7FE3FF.toInt()
         private const val COLOR_ACCENT_DEEP = 0xFF4AA8CC.toInt()
         private const val COLOR_ON_SURFACE = 0xFFE2E8EC.toInt()
+        private const val COLOR_ON_SURFACE_MUTED = 0xFF9FB0BA.toInt()
         private const val COLOR_PANEL_BG = 0xF0141B20.toInt()
         private const val COLOR_PANEL_STROKE = 0x33FFFFFF.toInt()
         private const val COLOR_DIVIDER = 0x1AFFFFFF
