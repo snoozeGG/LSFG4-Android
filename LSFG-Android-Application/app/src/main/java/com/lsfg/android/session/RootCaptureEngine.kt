@@ -238,10 +238,12 @@ class RootCaptureEngine(private val ctx: Context) {
 
     private val frameCallback = object : IShizukuFrameCallback.Stub() {
         override fun onFrame(buffer: HardwareBuffer, timestampNs: Long) {
+            // Frames of an earlier size can still arrive just after the screen turned.
+            val fits = pendingStart?.let { it.width == buffer.width && it.height == buffer.height } == true
             fpsFrameCount++
             graphFrameCount++
             try {
-                if (!metricsOnly) NativeBridge.pushFrame(buffer, timestampNs)
+                if (!metricsOnly && fits) NativeBridge.pushFrame(buffer, timestampNs)
             } catch (t: Throwable) {
                 LsfgLog.w(TAG, "pushFrame from root failed", t)
             } finally {

@@ -489,8 +489,11 @@ class LsfgForegroundService : Service() {
                     pendingPrivilegedVideoStart?.let { start ->
                         pendingPrivilegedVideoStart = null
                         mainHandler.postDelayed({
-                            startShizukuVideo(shizukuCap, pkg, start.width, start.height, start.cfg)
-                            startRootVideo(rootCap, pkg, start.width, start.height, start.cfg)
+                            // The screen may have turned during the delay; use the size in force now.
+                            val w = activeRenderW.takeIf { it > 0 } ?: start.width
+                            val h = activeRenderH.takeIf { it > 0 } ?: start.height
+                            startShizukuVideo(shizukuCap, pkg, w, h, start.cfg)
+                            startRootVideo(rootCap, pkg, w, h, start.cfg)
                         }, 500L)
                     }
                     // Re-assert the overlay on top a few times to win a potential race

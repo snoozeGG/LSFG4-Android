@@ -263,10 +263,12 @@ class ShizukuCaptureEngine(
 
     private val frameCallback = object : IShizukuFrameCallback.Stub() {
         override fun onFrame(buffer: HardwareBuffer, timestampNs: Long) {
+            // Frames of an earlier size can still arrive just after the screen turned.
+            val fits = pendingStart?.let { it.width == buffer.width && it.height == buffer.height } == true
             fpsFrameCount++
             graphFrameCount++
             try {
-                if (!metricsOnly) {
+                if (!metricsOnly && fits) {
                     NativeBridge.pushFrame(buffer, timestampNs)
                 }
             } catch (t: Throwable) {

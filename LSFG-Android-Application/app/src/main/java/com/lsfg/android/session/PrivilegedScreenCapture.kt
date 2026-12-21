@@ -30,6 +30,7 @@ internal class PrivilegedScreenCapture(
     private var current = 0
     private var working = false
     private var emptyInARow = 0
+    private var wrongSize = false
 
     init {
         val classes = listOf("android.window.ScreenCaptureInternal", "android.window.ScreenCapture", "android.view.SurfaceControl")
@@ -62,9 +63,12 @@ internal class PrivilegedScreenCapture(
             emptyInARow = 0
             return frame
         }
-        if (++emptyInARow >= TRIES_PER_ROUTE) {
+        // The route works but the screen is still turning, or the size was just learned: be patient with it.
+        val limit = if (wrongSize) TRIES_PER_ROUTE * 15 else TRIES_PER_ROUTE
+        if (++emptyInARow >= limit) {
             if (!working) problems += "${route.name}: no frames"
             emptyInARow = 0
+            wrongSize = false
             if (!working) current = (current + 1) % routes.size
         }
         return null
@@ -131,6 +135,7 @@ internal class PrivilegedScreenCapture(
                 current = args((width + 0.01f) / fullW, (height + 0.01f) / fullH)
             }
             hb.close()
+            wrongSize = true
             return null
         }
     }
