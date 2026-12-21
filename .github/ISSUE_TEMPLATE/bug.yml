@@ -7,7 +7,7 @@ body:
       value: Please don't attach Lossless.dll or any file extracted from it.
   - type: input
     id: phone
-    attributes: { label: Phone and Android version, placeholder: Galaxy S25, Android 16 }
+    attributes: { label: Phone and Android version, placeholder: "Galaxy S25, Android 16" }
     validations: { required: true }
   - type: input
     id: version
