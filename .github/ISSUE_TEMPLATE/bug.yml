@@ -26,11 +26,11 @@ body:
     validations: { required: true }
   - type: dropdown
     id: touch
-    attributes: { label: Was Touch mode on?, options: ["No", "Yes", Not sure] }
+    attributes: { label: "Was Touch mode on?", options: ["No", "Yes", Not sure] }
     validations: { required: true }
   - type: textarea
     id: what
-    attributes: { label: What happened?, description: "Say what you did, what you expected and what you saw. A screenshot with the FPS counter on helps most." }
+    attributes: { label: "What happened?", description: "Say what you did, what you expected and what you saw. A screenshot with the FPS counter on helps most." }
     validations: { required: true }
   - type: textarea
     id: log
