@@ -139,7 +139,10 @@ fun AutomaticOverlayScreen(nav: NavHostController) {
                     Spacer(Modifier.size(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.automatic_overlay_a11y_required),
+                            text = stringResource(
+                                if (PermissionsHelper.hasAccessibilityService(ctx)) R.string.automatic_overlay_a11y_required
+                                else R.string.automatic_overlay_unavailable,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )

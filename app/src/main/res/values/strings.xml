@@ -175,6 +175,7 @@
     <string name="nav_automatic_overlay">Automatic Overlay</string>
     <string name="automatic_overlay_title">Automatic Overlay</string>
     <string name="automatic_overlay_hint">Pick the apps that should automatically show the LSFG launcher when opened from the home screen. A small floating icon appears on top of the game; tap it to start the frame-generation overlay.</string>
+    <string name="automatic_overlay_unavailable">Automatic overlay isn\'t available in this build. Start sessions from the home screen instead.</string>
     <string name="automatic_overlay_a11y_required">Enable the LSFG accessibility service so the app can detect when one of the selected games is opened.</string>
     <string name="automatic_overlay_a11y_action">Open accessibility settings</string>
     <string name="automatic_overlay_count_zero">None — tap to add</string>

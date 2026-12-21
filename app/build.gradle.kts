@@ -13,7 +13,7 @@ android {
         applicationId = "com.lsfg.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
+        versionCode = 4
         versionName = "0.1.2"
 
         // ABI filtering is handled by the splits { abi } block below (which
@@ -47,6 +47,12 @@ android {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
         }
+    }
+
+    // -PwithAccessibility keeps the accessibility service in test builds. It gives a fully opaque
+    // overlay with working touch, but Play Protect blocks that APK unless it is installed over adb.
+    if (project.hasProperty("withAccessibility")) {
+        sourceSets.getByName("debug").manifest.srcFile("src/debug/full/AndroidManifest.xml")
     }
 
     buildFeatures {
@@ -107,7 +113,7 @@ android {
             isMinifyEnabled = false
             // Installs next to the original app instead of replacing it.
             applicationIdSuffix = ".lsfg4"
-            versionNameSuffix = "-lsfg4-dev3"
+            versionNameSuffix = "-lsfg4-dev4" + if (project.hasProperty("withAccessibility")) "-full" else ""
         }
     }
 

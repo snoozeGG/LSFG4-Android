@@ -161,7 +161,7 @@ class SettingsDrawerOverlay(
         // See OverlayManager.show() for the trusted-overlay rationale.
         val prefs = LsfgPreferences(ctx).load()
         val a11y = LsfgAccessibilityService.instance
-        val useTrusted = prefs.trustedOverlay && a11y != null
+        val useTrusted = (prefs.trustedOverlay || prefs.touchMode) && a11y != null
         val hostCtx: Context = if (useTrusted) a11y!! else ctx
         val wm = hostCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         hostWindowManager = wm
