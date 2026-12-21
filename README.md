@@ -19,29 +19,21 @@ Frame generation for Android games, using the LSFG 4 model from **your own copy*
 
 ## How the models compare
 
-Three recordings of about 30 seconds in Monster Hunter Rise on a Galaxy S25, with the same place and settings: game capped at 40 fps, 2×, flow scale 0.50, Shizuku capture, build dev11.
+Three recordings of about 30 seconds in one open-world RPG on a Galaxy S25, with the same place and settings: game capped at 30 fps, 2×, Motion detail Medium (0.50), Shizuku capture, v0.1.3-dev12.
 
-| Average | LSFG 4 | 3.1 Fast | 3.1 |
+| Average | LSFG 4 | 3.1 | 3.1 Fast |
 |---|---|---|---|
-| Game's real fps | 39 | 39 | 39 |
-| **Total fps** | **63** | **66** | **43** |
-| GPU time needed per real frame (about 25 ms available) | 24 ms | 21 ms | 40 ms |
-| Latency shown by the app | 42 ms | 40 ms | 61 ms |
-| Seconds marked TOO SLOW | 10 of 30 | 8 of 31 | 28 of 30 |
-| Turning frames with the character or weapon visibly broken | 0 of 20 | 8 of 20 | 6 of 20 |
+| Real / total fps | 30 / 60 | 30 / 60 | 30 / 60 |
+| **Latency shown by the app** | **19 ms** | 28 ms | 23 ms |
+| GPU time needed per real frame (about 33 ms available) | 15 ms | 21 ms | 14 ms |
+| Generated frames' share of screen time while moving | 29% | 53% | 52% |
+| Turning frames with a character clearly broken | 1–2 of 20 | about 4 of 20 | 8–9 of 20 |
 
-![The same view during a fast camera turn: LSFG 4 keeps the character solid, 3.1 Fast smears her weapon, 3.1 breaks up her upper body](docs/compare-2.jpg)
+![Fast camera turn, a bad moment from each model, real frame next to generated frame: LSFG 4 fades the hair and upper body into the rock, 3.1 splits the hair and loses a face, 3.1 Fast splits the hair into a V shape](docs/model-comparison-dev12.png)
 
-<details>
-<summary>Two more comparisons</summary>
+These are **bad moments picked from every model**, not typical frames. When LSFG 4 fails it tends to fade or blur things, while the 3.1 models tend to split them in two.
 
-![Second view: LSFG 4, 3.1 Fast and 3.1](docs/compare-1.jpg)
-
-![Third view: LSFG 4, 3.1 Fast and 3.1](docs/compare-3.jpg)
-
-</details>
-
-**How to read this:** it's one game on one phone, and other games and phones will differ. The fps, GPU time and latency come from the app's own counter, read once per second. The last row was judged by eye, from 20 evenly spaced frames taken during camera turns in each recording. The turns were similar but not identical: LSFG 4 had the slowest turn in the two extra comparisons and the fastest in the one shown first. Regular 3.1 couldn't keep up and skipped real frames, which makes its artifacts worse.
+**How to read this:** it's one game on one phone, and other games and phones will differ. Fps, latency and GPU time come from the app's own counter. Its latency covers the app's own processing, not the total time from button press to screen. LSFG 4's share of screen time is low because of *Cleaner motion*, which is on by default and shows its generated frames only briefly. The last row was judged by eye, from 20 evenly spaced frames taken during camera turns.
 
 ## Why `Lossless.dll` isn't included
 
@@ -65,7 +57,7 @@ For a first try, use LSFG 4, 2× and Medium motion detail, with the game capped 
 ## Known issues
 
 - **Ghosting without a controller.** Android only lets taps through an overlay that is partly see-through, so *Touch mode* makes it 80% solid. The live game shows through the rest, and moving things look doubled. Connecting a controller turns Touch mode off, which removes this ghosting. Taps on the game don't work while it's off.
-- **Artifacts in fast motion.** Quick camera turns can still smear, more so at low frame rates.
+- **Artifacts in fast motion.** Quick camera turns can still blur or break up characters and double on-screen labels, more so at low frame rates.
 - **It can be too heavy for the GPU.** If total fps drops below real fps, lower Motion detail, use 2×, or switch to 3.1 Fast.
 - **Added delay.** The app works on a screen capture, so controls feel slower than without it.
 - **Few phones tested.** If a phone can't run LSFG 4, the app falls back to LSFG 3.1 and tells you.
