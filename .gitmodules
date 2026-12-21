@@ -1,0 +1,15 @@
+[submodule "LSFG-Android-Application/third_party/spirv-tools"]
+	path = LSFG-Android-Application/third_party/spirv-tools
+	url = https://github.com/KhronosGroup/SPIRV-Tools.git
+[submodule "LSFG-Android-Application/third_party/spirv-headers"]
+	path = LSFG-Android-Application/third_party/spirv-headers
+	url = https://github.com/KhronosGroup/SPIRV-Headers.git
+[submodule "lsfg-vk-android/thirdparty/pe-parse"]
+	path = lsfg-vk-android/thirdparty/pe-parse
+	url = https://github.com/trailofbits/pe-parse
+[submodule "lsfg-vk-android/thirdparty/toml11"]
+	path = lsfg-vk-android/thirdparty/toml11
+	url = https://github.com/ToruNiina/toml11
+[submodule "lsfg-vk-android/thirdparty/volk"]
+	path = lsfg-vk-android/thirdparty/volk
+	url = https://github.com/zeux/volk

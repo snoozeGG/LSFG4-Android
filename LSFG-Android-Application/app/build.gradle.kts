@@ -12,10 +12,10 @@ android {
     defaultConfig {
         applicationId = "com.lsfg.android"
         // Project page for the in-app bug report button; empty hides the button.
-        buildConfigField("String", "REPO_URL", "\"${project.findProperty("repoUrl") ?: ""}\"")
+        buildConfigField("String", "REPO_URL", "\"${project.findProperty("repoUrl") ?: "https://github.com/snoozeGG/LSFG4-Android"}\"")
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
+        versionCode = 9
         versionName = "0.1.2"
 
         // ABI filtering is handled by the splits { abi } block below (which
@@ -117,7 +117,7 @@ android {
             externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
             // Installs next to the original app instead of replacing it.
             applicationIdSuffix = ".lsfg4"
-            versionNameSuffix = "-lsfg4-dev8" + if (project.hasProperty("withAccessibility")) "-full" else ""
+            versionNameSuffix = "-lsfg4-dev9" + if (project.hasProperty("withAccessibility")) "-full" else ""
         }
     }
 
