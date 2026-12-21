@@ -3,7 +3,7 @@
 ## v0.1.3-dev12
 
 **Better**
-- Lower delay with LSFG 4: 19 ms in the app's counter at 30 fps, down from 25 ms in an earlier recording of the same game. It was also lower than 3.1 (28 ms) and 3.1 Fast (23 ms). Tested in one game on a Galaxy S25.
+- Lower delay with LSFG 4: 19 ms in the app's counter at 30 fps, down from 25 ms in an earlier recording of the same game. It was also lower than 3.1 (28 ms) and 3.1 Fast (23 ms). Tested in Xenoblade Chronicles X: Definitive Edition via Peanuts Native on a Galaxy S25.
 - Fewer skipped game frames when the phone is busy.
 
 **New**

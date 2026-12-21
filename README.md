@@ -19,9 +19,9 @@ Frame generation for Android games, using the LSFG 4 model from **your own copy*
 
 ## How the models compare
 
-### Open-world RPG, 30 fps (v0.1.3-dev12)
+### Xenoblade Chronicles X: Definitive Edition, 30 fps (v0.1.3-dev12)
 
-Three recordings of about 30 seconds in one open-world RPG on a Galaxy S25, with the same place and settings: game capped at 30 fps, 2×, Motion detail Medium (0.50), Shizuku capture, v0.1.3-dev12.
+Three recordings of about 30 seconds in Xenoblade Chronicles X: Definitive Edition, running via Peanuts Native on a Galaxy S25, with the same place and settings: game capped at 30 fps, 2×, Motion detail Medium (0.50), Shizuku capture, v0.1.3-dev12.
 
 | Average | LSFG 4 | 3.1 | 3.1 Fast |
 |---|---|---|---|
