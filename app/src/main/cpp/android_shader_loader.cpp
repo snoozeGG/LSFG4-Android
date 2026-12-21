@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -29,6 +31,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -434,6 +437,7 @@ int extract_dll_to_spirv(const std::string &dllPath, const std::string &cacheDir
     // LSFG 4 is optional: a failure here never fails an LSFG 3.1 import.
     if (report.lsfg40Dxbc == kLsfg40Dxbc.count() &&
             (mkdir(lsfg40Dir.c_str(), 0700) == 0 || errno == EEXIST)) {
+        std::vector<std::pair<uint32_t, std::vector<uint8_t>>> translated40;
         for (uint32_t id = kLsfg40Dxbc.first; id <= kLsfg40Dxbc.last; ++id) {
             auto spirv = try_translate(id, blobsByResId.at(id));
             if (spirv.empty()) continue;
@@ -441,11 +445,30 @@ int extract_dll_to_spirv(const std::string &dllPath, const std::string &cacheDir
             if (write_file(lsfg40Dir + "/" + std::to_string(id) + ".spv", spirv)) {
                 ++report.lsfg40Translated;
             }
-            const std::string halfDir = cacheDir + "/lsfg40f16";
-            if (mkdir(halfDir.c_str(), 0700) != 0 && errno != EEXIST) continue;
-            auto half = LSFG_4_0::keeps_fp32(id) ? spirv : LSFG_4_0::convert_to_fp16(spirv);
-            if (half.empty()) half = spirv; // a stage without float maths worth converting
-            write_file(halfDir + "/" + std::to_string(id) + ".spv", half);
+            translated40.emplace_back(id, std::move(spirv));
+        }
+
+        // Half precision takes seconds of CPU time, so spread it over a few cores.
+        const std::string halfDir = cacheDir + "/lsfg40f16";
+        if (mkdir(halfDir.c_str(), 0700) == 0 || errno == EEXIST) {
+            const auto started = std::chrono::steady_clock::now();
+            std::atomic<size_t> next{0};
+            const auto work = [&] {
+                for (size_t i = next++; i < translated40.size(); i = next++) {
+                    const auto &[id, spirv] = translated40[i];
+                    auto half = LSFG_4_0::keeps_fp32(id) ? spirv : LSFG_4_0::convert_to_fp16(spirv);
+                    // Empty: a stage without float maths worth converting.
+                    write_file(halfDir + "/" + std::to_string(id) + ".spv", half.empty() ? spirv : half);
+                }
+            };
+            std::vector<std::thread> threads;
+            const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1U, 6U);
+            for (unsigned t = 1; t < count; ++t) threads.emplace_back(work);
+            work();
+            for (auto &t : threads) t.join();
+            LOGI("LSFG 4 half-precision conversion: %lld ms", static_cast<long long>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count()));
         }
         LOGI("LSFG 4 shaders translated: %u/%u",
              report.lsfg40Translated, kLsfg40Dxbc.count());

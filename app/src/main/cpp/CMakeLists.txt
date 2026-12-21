@@ -71,6 +71,7 @@ add_subdirectory("${LSFG_ROOT}/framegen" "${CMAKE_BINARY_DIR}/framegen" EXCLUDE_
 set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
 set(SPIRV_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
 set(SPIRV_WERROR OFF CACHE BOOL "" FORCE)
+set(SPIRV_CHECK_CONTEXT OFF CACHE BOOL "" FORCE) # re-verifies everything after every pass
 set(SKIP_SPIRV_TOOLS_INSTALL ON CACHE BOOL "" FORCE)
 set(APP_ROOT "${CMAKE_SOURCE_DIR}/../../../..")
 set(SPIRV-Headers_SOURCE_DIR "${APP_ROOT}/third_party/spirv-headers")
