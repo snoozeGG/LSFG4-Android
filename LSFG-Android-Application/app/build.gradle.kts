@@ -15,8 +15,11 @@ android {
         buildConfigField("String", "REPO_URL", "\"${project.findProperty("repoUrl") ?: "https://github.com/snoozeGG/LSFG4-Android"}\"")
         minSdk = 29
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.1.2"
+        // Goes up with every build, or Android refuses the update.
+        versionCode = 14
+        // version and devNumber change when a release goes up on GitHub. Until then only buildFix does;
+        // 0 leaves it out of the name, for the build that is published.
+        versionName = "0.1.3"
 
         // ABI filtering is handled by the splits { abi } block below (which
         // both restricts the build set to arm64-v8a/x86_64 and emits per-ABI
@@ -117,7 +120,9 @@ android {
             externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
             // Installs next to the original app instead of replacing it.
             applicationIdSuffix = ".lsfg4"
-            versionNameSuffix = "-lsfg4-dev13" + if (project.hasProperty("withAccessibility")) "-full" else ""
+            val devNumber = 12
+            val buildFix = 2
+            versionNameSuffix = "-dev$devNumber" + (if (buildFix > 0) " build fix $buildFix" else "") + if (project.hasProperty("withAccessibility")) "-full" else ""
         }
     }
 
