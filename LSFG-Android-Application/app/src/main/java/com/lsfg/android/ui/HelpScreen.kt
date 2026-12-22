@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
@@ -49,6 +50,7 @@ private val steps = listOf(
 private val issues = listOf(
     "The game itself is slow" to "LSFG adds frames between the game's own. It can't raise a game that only reaches 15 or 20 fps. Lower the game's graphics or resolution first.",
     "Ghosting" to "Touch mode lets the live game show through the overlay, so moving things look doubled. Use a controller, or turn on No ghosting in touch mode (Settings > Overlay and touch), which needs Shizuku or root.",
+    "Stuck at 60 Hz with a controller" to "Some phones slow the screen down when you don't touch it. Keep screen at 120 Hz (Settings > Overlay and touch) prevents that. It needs Shizuku or root and uses more battery.",
     "Artifacts in fast motion" to "Quick turns can smear, more so at a low frame rate. Raise Motion detail if your GPU has time to spare.",
     "Total fps lower than real fps" to "The GPU can't keep up. Lower Motion detail, use 2×, or switch to 3.1 Fast.",
     "Tested on one phone" to "So far that's a Galaxy S25. Other phones may not work.",
@@ -74,6 +76,7 @@ fun HelpScreen(nav: NavHostController) {
                 }
             }
         }
+        NavRow(Icons.Filled.Checklist, "Setup guide", "What the app needs, step by step") { nav.navigate(Routes.SETUP) }
         LsfgCard(Modifier.fillMaxWidth()) {
             Heading("Known issues")
             issues.forEach { (t, d) ->

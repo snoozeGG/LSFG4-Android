@@ -295,9 +295,9 @@ fun HomeScreen(nav: NavHostController) {
             if (!state.shadersReady) {
                 NavRow(
                     icon = Icons.AutoMirrored.Filled.InsertDriveFile,
-                    title = "Add Lossless.dll",
-                    summary = "From your own copy of Lossless Scaling on Steam",
-                    onClick = { nav.navigate(if (state.legalAccepted) Routes.DLL else Routes.LEGAL) },
+                    title = "Set up the app",
+                    summary = "Add Lossless.dll and get ready to play, step by step",
+                    onClick = { nav.navigate(Routes.SETUP) },
                 )
             }
             GameRow(state.targetPackage) { nav.navigate(Routes.APP_PICKER) }
@@ -373,7 +373,7 @@ fun HomeScreen(nav: NavHostController) {
             }
             Hint(
                 when {
-                    !state.shadersReady -> "Add Lossless.dll first."
+                    !state.shadersReady -> "Finish the setup first."
                     state.targetPackage == null -> "Choose a game first."
                     state.captureSource == CaptureSource.MEDIA_PROJECTION ->
                         "When Android asks, share only the game, not the entire screen."

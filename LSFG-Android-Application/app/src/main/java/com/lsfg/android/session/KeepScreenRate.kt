@@ -179,7 +179,7 @@ object KeepScreenRate {
             service != null -> "Turning on…"
             else -> when (SolidTouch.shizuku()) {
                 SolidTouch.Shizuku.NOT_RUNNING -> "Shizuku isn't running. Open the Shizuku app and start it; this then turns on by itself."
-                SolidTouch.Shizuku.NOT_ALLOWED -> "Shizuku is running but doesn't allow this app yet. Open the Shizuku app and allow LSFG 4 Android."
+                SolidTouch.Shizuku.NOT_ALLOWED -> "Shizuku is running but doesn't allow this app yet. Open the Shizuku app and allow LSFG 4 Android there."
                 SolidTouch.Shizuku.READY -> "Connecting to Shizuku…"
             }
         }

@@ -6,12 +6,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.lsfg.android.prefs.LsfgPreferences
 
 object Routes {
     const val HOME = "home"
+    const val SETUP = "setup"
     const val LEGAL = "legal"
     const val DLL = "dll"
     const val PARAMS_FRAMEGEN_PACING = "params_framegen_pacing"
@@ -43,6 +47,7 @@ fun LsfgNavHost(navController: NavHostController) {
         },
     ) {
         composable(Routes.HOME) { MainTabs(navController) }
+        composable(Routes.SETUP) { SetupScreen(navController) }
         composable(Routes.LEGAL) { LegalScreen(navController) }
         composable(Routes.DLL) { DllPickerScreen(navController) }
         composable(Routes.PARAMS_FRAMEGEN_PACING) { ParamsFrameGenPacingScreen(navController) }
@@ -51,5 +56,13 @@ fun LsfgNavHost(navController: NavHostController) {
         composable(Routes.APP_PICKER) { AppPickerScreen(navController) }
         composable(Routes.AUTOMATIC_OVERLAY) { AutomaticOverlayScreen(navController) }
         composable(Routes.BENCHMARK) { BenchmarkScreen(navController) }
+    }
+    // A fresh install starts with the guide, once. Whoever has a DLL already knows the app.
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) {
+        val prefs = LsfgPreferences(ctx)
+        if (prefs.setupSeen()) return@LaunchedEffect
+        prefs.setSetupSeen()
+        if (!prefs.load().shadersReady) navController.navigate(Routes.SETUP)
     }
 }

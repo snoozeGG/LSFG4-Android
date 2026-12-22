@@ -56,6 +56,10 @@ import com.lsfg.android.ui.theme.LsfgStatusWarn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Phones add a number to a second copy, as in "Lossless (1).dll". The content is checked later. */
+internal fun isLosslessDll(name: String) =
+    Regex("""lossless\s*(\(\d+\)|[-_ ]\d+)?\.dll""", RegexOption.IGNORE_CASE).matches(name.trim())
+
 private sealed class ExtractionState {
     data object Idle : ExtractionState()
     data object Running : ExtractionState()
@@ -86,8 +90,8 @@ fun DllPickerScreen(nav: NavHostController) {
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: uri.lastPathSegment ?: "Lossless.dll"
-        if (!name.equals("Lossless.dll", ignoreCase = true)) {
-            pickError = "Selected file is \"$name\", expected \"Lossless.dll\". Pick the correct file."
+        if (!isLosslessDll(name)) {
+            pickError = "You picked \"$name\". Pick Lossless.dll from the Lossless Scaling folder."
             return@rememberLauncherForActivityResult
         }
         pickError = null
@@ -193,11 +197,16 @@ fun DllPickerScreen(nav: NavHostController) {
             if (s is ExtractionState.Done) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = if (s.success) "Extraction succeeded. SPIR-V cached."
+                    text = if (s.success) "Extraction succeeded. The app is ready to use it."
                     else "Extraction failed: ${s.message}",
                     color = if (s.success) LsfgStatusGood else MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+
+            if (s is ExtractionState.Done && s.success) {
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { nav.popBackStack() }, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
             }
 
             if (pickError != null) {

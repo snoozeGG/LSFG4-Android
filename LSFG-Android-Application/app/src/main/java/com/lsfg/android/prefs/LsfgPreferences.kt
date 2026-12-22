@@ -574,6 +574,10 @@ class LsfgPreferences(ctx: Context) {
         prefs.edit().apply { if (value == null) remove(KEY_TOUCH_LIMIT) else putString(KEY_TOUCH_LIMIT, value) }.commit()
     }
 
+    /** The setup guide opens by itself only once. */
+    fun setupSeen(): Boolean = prefs.getBoolean(KEY_SETUP_SEEN, false)
+    fun setSetupSeen() = prefs.edit().putBoolean(KEY_SETUP_SEEN, true).apply()
+
     /** The screen stays at its highest refresh rate during a session, through Shizuku or root. */
     fun keepScreenRate(): Boolean = prefs.getBoolean(KEY_KEEP_RATE, false)
     fun setKeepScreenRate(value: Boolean) = prefs.edit().putBoolean(KEY_KEEP_RATE, value).commit()
@@ -627,6 +631,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_LOW_FPS_NOTICE = "low_fps_notice"
         private const val KEY_SOLID_TOUCH = "solid_touch"
         private const val KEY_TOUCH_LIMIT = "touch_limit_to_restore"
+        private const val KEY_SETUP_SEEN = "setup_seen"
         private const val KEY_KEEP_RATE = "keep_screen_rate"
         private const val KEY_RATE_BEFORE = "screen_rate_to_restore"
         private const val KEY_DLL_URI = "dll_uri"
@@ -690,6 +695,6 @@ class LsfgPreferences(ctx: Context) {
             "clean_motion", "adaptive", "adaptive_target_fps",
         )
         /** The DLL belongs to the user's install and the rest depends on it. */
-        private val NOT_EXPORTED = setOf("touch_limit_to_restore", "screen_rate_to_restore", "keep_screen_rate", "solid_touch", "shortcut_seen", "dll_uri", "dll_name", "shaders_ready", "legal_accepted")
+        private val NOT_EXPORTED = setOf("touch_limit_to_restore", "screen_rate_to_restore", "keep_screen_rate", "setup_seen", "solid_touch", "shortcut_seen", "dll_uri", "dll_name", "shaders_ready", "legal_accepted")
     }
 }

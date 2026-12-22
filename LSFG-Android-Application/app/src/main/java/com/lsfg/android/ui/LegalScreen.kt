@@ -87,7 +87,7 @@ fun LegalScreen(nav: NavHostController) {
                 prefs.setLegalAccepted(true)
                 refreshConfigState(prefs)
                 nav.navigate(Routes.DLL) {
-                    popUpTo(Routes.HOME) { inclusive = false }
+                    popUpTo(Routes.LEGAL) { inclusive = true }
                 }
             },
             shape = MaterialTheme.shapes.small,

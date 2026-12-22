@@ -702,7 +702,7 @@ class SettingsDrawerOverlay(
         val moreSection = collapsibleSection(panel, "MORE OPTIONS")
         if (KeepScreenRate.available(ctx)) {
             moreSection.addView(switchRow(
-                label = "Keep screen at ${KeepScreenRate.highestHz(ctx)} Hz (test)",
+                label = "Keep screen at ${KeepScreenRate.highestHz(ctx)} Hz",
                 initial = prefs.keepScreenRate(),
             ) {
                 Log.i(TAG, "live: keepScreenRate=$it")

@@ -65,6 +65,7 @@ import com.lsfg.android.prefs.OverlayMode
 import com.lsfg.android.session.AutoOverlayController
 import com.lsfg.android.session.DllReport
 import com.lsfg.android.session.NativeBridge
+import com.lsfg.android.session.KeepScreenRate
 import com.lsfg.android.session.SolidTouch
 import com.lsfg.android.ui.components.SegmentedChoice
 import com.lsfg.android.ui.components.Choice
@@ -616,15 +617,20 @@ fun OverlayDisplayScreen(nav: NavHostController) {
                 onCheckedChange = {
                     prefs.setSolidTouch(it)
                     solidTouch = it
-                    if (it && state.captureSource != CaptureSource.ROOT) when (SolidTouch.shizuku()) {
-                        SolidTouch.Shizuku.NOT_ALLOWED -> runCatching {
-                            com.lsfg.android.session.ShizukuCaptureEngine.requestPermission(4015)
-                        }
-                        SolidTouch.Shizuku.NOT_RUNNING -> android.widget.Toast.makeText(
-                            ctx, "Start Shizuku first. It has to be running during the session.", android.widget.Toast.LENGTH_LONG,
-                        ).show()
-                        SolidTouch.Shizuku.READY -> Unit
-                    }
+                    if (it) askForShizuku(ctx, state.captureSource)
+                },
+            )
+            var keepRate by remember { mutableStateOf(prefs.keepScreenRate()) }
+            if (KeepScreenRate.available(ctx)) ToggleRow(
+                icon = Icons.Filled.Speed,
+                title = "Keep screen at ${KeepScreenRate.highestHz(ctx)} Hz",
+                description = stringResource(R.string.param_keep_rate_desc),
+                checked = keepRate,
+                onCheckedChange = {
+                    prefs.setKeepScreenRate(it)
+                    keepRate = it
+                    KeepScreenRate.onSwitched(ctx)
+                    if (it) askForShizuku(ctx, state.captureSource)
                 },
             )
             if (com.lsfg.android.session.PermissionsHelper.hasAccessibilityService(ctx)) ToggleRow(
@@ -1150,5 +1156,19 @@ private fun DrawerEdgeSelector(
                 )
             }
         }
+    }
+}
+
+/** For options that work through Shizuku: ask for its permission, or say that it has to run. */
+private fun askForShizuku(ctx: android.content.Context, source: CaptureSource) {
+    if (source == CaptureSource.ROOT) return
+    when (SolidTouch.shizuku()) {
+        SolidTouch.Shizuku.NOT_ALLOWED -> runCatching {
+            com.lsfg.android.session.ShizukuCaptureEngine.requestPermission(4015)
+        }
+        SolidTouch.Shizuku.NOT_RUNNING -> android.widget.Toast.makeText(
+            ctx, "Start Shizuku first. It has to be running during the session.", android.widget.Toast.LENGTH_LONG,
+        ).show()
+        SolidTouch.Shizuku.READY -> Unit
     }
 }
