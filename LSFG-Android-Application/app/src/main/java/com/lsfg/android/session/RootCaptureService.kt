@@ -2,6 +2,7 @@ package com.lsfg.android.session
 
 import android.content.Intent
 import android.os.IBinder
+import com.lsfg.android.shizuku.IControllerCallback
 import com.lsfg.android.shizuku.IShizukuCaptureService
 import com.lsfg.android.shizuku.IShizukuFrameCallback
 import com.topjohnwu.superuser.ipc.RootService
@@ -13,6 +14,14 @@ class RootCaptureService : RootService() {
     inner class Impl : IShizukuCaptureService.Stub() {
 
         private var worker: PrivilegedCaptureWorker? = null
+
+        private var sticks: StickWatcher? = null
+
+        @Synchronized
+        override fun watchSticks(callback: IControllerCallback) {
+            sticks?.finish()
+            sticks = StickWatcher(callback).also { it.start() }
+        }
 
         @Synchronized
         override fun startCapture(
@@ -37,6 +46,7 @@ class RootCaptureService : RootService() {
 
         override fun destroy() {
             stopCapture()
+            sticks?.finish()
             System.exit(0)
         }
     }

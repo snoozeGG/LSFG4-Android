@@ -349,6 +349,9 @@ class LsfgPreferences(ctx: Context) {
     fun setHideIconWithController(value: Boolean) = prefs.edit().putBoolean(KEY_ICON_HIDE_CONTROLLER, value).apply()
     fun setFpsCounterStyle(value: FpsCounterStyle) = prefs.edit().putString(KEY_FPS_STYLE, value.prefValue).apply()
     fun setFpsCounterCorner(value: ScreenCorner) = prefs.edit().putString(KEY_FPS_CORNER, value.prefValue).apply()
+    /** L3 + R3 has opened or closed the menu at least once, so hiding the icon is safe. */
+    fun shortcutSeen(): Boolean = prefs.getBoolean(KEY_SHORTCUT_SEEN, false)
+    fun setShortcutSeen() = prefs.edit().putBoolean(KEY_SHORTCUT_SEEN, true).apply()
     fun setPerGameSettings(value: Boolean) = prefs.edit().putBoolean(KEY_PER_GAME, value).apply()
 
     /** Frame generation settings of one preset; the caller restarts the engine. */
@@ -574,6 +577,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FPS_STYLE = "fps_counter_style"
         private const val KEY_FPS_CORNER = "fps_counter_corner"
         private const val KEY_PER_GAME = "per_game_settings"
+        private const val KEY_SHORTCUT_SEEN = "shortcut_seen"
         private const val KEY_DLL_URI = "dll_uri"
         private const val KEY_DLL_NAME = "dll_name"
         private const val KEY_SHADERS_READY = "shaders_ready"
@@ -635,6 +639,6 @@ class LsfgPreferences(ctx: Context) {
             "clean_motion", "adaptive", "adaptive_target_fps",
         )
         /** The DLL belongs to the user's install and the rest depends on it. */
-        private val NOT_EXPORTED = setOf("dll_uri", "dll_name", "shaders_ready", "legal_accepted")
+        private val NOT_EXPORTED = setOf("shortcut_seen", "dll_uri", "dll_name", "shaders_ready", "legal_accepted")
     }
 }

@@ -1,11 +1,20 @@
 package com.lsfg.android.session
 
+import com.lsfg.android.shizuku.IControllerCallback
 import com.lsfg.android.shizuku.IShizukuCaptureService
 import com.lsfg.android.shizuku.IShizukuFrameCallback
 
 class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
 
     private var worker: PrivilegedCaptureWorker? = null
+
+    private var sticks: StickWatcher? = null
+
+    @Synchronized
+    override fun watchSticks(callback: IControllerCallback) {
+        sticks?.finish()
+        sticks = StickWatcher(callback).also { it.start() }
+    }
 
     @Synchronized
     override fun startCapture(
@@ -31,6 +40,7 @@ class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
 
     override fun destroy() {
         stopCapture()
+        sticks?.finish()
         System.exit(0)
     }
 }

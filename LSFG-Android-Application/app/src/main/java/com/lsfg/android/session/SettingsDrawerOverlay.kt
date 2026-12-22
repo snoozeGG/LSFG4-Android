@@ -111,6 +111,8 @@ class SettingsDrawerOverlay(
     private var iconFadeWhenIdle = true
     private var hideIconWithController = false
     private var iconHidden = false
+    private var shortcutSeen = false
+    private var shortcutHint: TextView? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fadeIcon = Runnable { animateIconAlpha(iconRestAlpha * IDLE_ALPHA_FACTOR) }
     private val iconCheck = object : Runnable {
@@ -209,6 +211,7 @@ class SettingsDrawerOverlay(
         iconAlpha = iconRestAlpha
         iconFadeWhenIdle = prefs.iconFadeWhenIdle
         hideIconWithController = prefs.hideIconWithController
+        shortcutSeen = LsfgPreferences(ctx).shortcutSeen()
         panelWidthPx = minOf(dp(340), (screenW * 0.85f).toInt())
         panelHeightPx = minOf(dp(340), (screenH * 0.85f).toInt())
         panelMarginPx = dp(12)
@@ -888,13 +891,13 @@ class SettingsDrawerOverlay(
     }
 
     /**
-     * With "Hide with a controller" the icon goes away while a controller is connected and the
-     * accessibility service can see its buttons, so the menu still opens with L3 + R3.
+     * With "Hide with a controller" the icon goes away while a controller is connected, but only
+     * once L3 + R3 has worked and its buttons can be read now, so the menu can always be opened.
      */
     private fun updateIconHidden() {
         val r = root ?: return
         if (entryMode != OverlayMode.ICON_BUTTON || progress > 0f) return
-        val hide = hideIconWithController && Controllers.connected() && LsfgAccessibilityService.instance != null
+        val hide = hideIconWithController && shortcutSeen && shortcutReady() && Controllers.connected()
         if (hide == iconHidden) return
         iconHidden = hide
         r.visibility = if (hide) View.INVISIBLE else View.VISIBLE
@@ -904,9 +907,35 @@ class SettingsDrawerOverlay(
         runCatching { hostWindowManager?.updateViewLayout(r, lp) }
     }
 
+    private fun shortcutReady() = ControllerShortcut.controllers > 0 || LsfgAccessibilityService.instance != null
+
+    /** What the shortcut needs next, or what it sees right now. */
+    private fun shortcutText(): String {
+        val c = ControllerShortcut
+        return when {
+            !c.watching && LsfgAccessibilityService.instance == null ->
+                "The shortcut needs Shizuku or root capture. Until then the icon stays visible."
+            c.watching && c.controllers == 0 && c.error.isNotEmpty() -> "Can't read the controller: ${c.error}"
+            !shortcutReady() -> "No controller found. Connect one to use the shortcut."
+            c.l3 || c.r3 -> "Pressed: " + listOfNotNull("L3".takeIf { c.l3 }, "R3".takeIf { c.r3 }).joinToString(" + ")
+            !shortcutSeen -> "Try it now: press both sticks in (L3 + R3) and hold. The icon can hide once that has worked."
+            else -> "Hold L3 + R3 (press both sticks in) to open or close this menu."
+        }
+    }
+
+    fun onShortcutChanged() {
+        shortcutHint?.text = shortcutText()
+        updateIconHidden()
+    }
+
     /** L3 + R3 held on a controller: open the menu, or close it. */
     fun toggleFromController() {
         if (root == null) return
+        if (!shortcutSeen) {
+            shortcutSeen = true
+            LsfgPreferences(ctx).setShortcutSeen()
+            shortcutHint?.text = shortcutText()
+        }
         if (progress > 0.5f) {
             animateTo(0f)
             return
@@ -2057,10 +2086,7 @@ class SettingsDrawerOverlay(
             prefs.setHideIconWithController(it)
             hideIconWithController = it
         })
-        parent.addView(hint(
-            if (LsfgAccessibilityService.instance != null) "Hold L3 + R3 (press both sticks) to open or close this menu."
-            else "Needs the app's accessibility service, which lets it see controller buttons. Then hold L3 + R3 (press both sticks) to open or close this menu.",
-        ))
+        parent.addView(hint(shortcutText()).also { shortcutHint = it })
     }
 
     private fun sliderRow(labelText: String, valueView: TextView): View {

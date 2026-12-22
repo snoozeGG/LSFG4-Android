@@ -55,6 +55,8 @@ class ShizukuCaptureEngine(
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder?) {
             service = binder?.takeIf { it.pingBinder() }?.let { IShizukuCaptureService.Stub.asInterface(it) }
+            runCatching { service?.watchSticks(ControllerShortcut.callback) }
+                .onFailure { LsfgLog.w(TAG, "controller shortcut unavailable", it) }
             val start = pendingStart
             if (start != null) {
                 startCapture(start.targetPackage, start.width, start.height, start.maxFps)
@@ -63,6 +65,7 @@ class ShizukuCaptureEngine(
 
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
+            ControllerShortcut.lost()
         }
     }
 
@@ -123,6 +126,7 @@ class ShizukuCaptureEngine(
         stopFpsCounter()
         stopFrameGraph()
         runCatching { service?.stopCapture() }
+        if (service != null) ControllerShortcut.lost()
         runCatching { Shizuku.unbindUserService(userServiceArgs(), connection, true) }
         service = null
     }

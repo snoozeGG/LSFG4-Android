@@ -1,8 +1,6 @@
 package com.lsfg.android.session
 
 import android.accessibilityservice.AccessibilityService
-import android.os.Handler
-import android.os.Looper
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 
@@ -27,34 +25,17 @@ class LsfgAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    // Controller shortcut: holding L3 and R3 (both sticks pressed) opens or closes the in-game
-    // menu. The buttons still reach the game; this only watches them.
-    private val handler = Handler(Looper.getMainLooper())
-    private var l3 = false
-    private var r3 = false
-    private val comboHeld = Runnable { SettingsDrawerOverlay.active?.toggleFromController() }
-
+    // Only watches for the controller shortcut; the buttons still reach the game.
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         when (event.keyCode) {
-            KeyEvent.KEYCODE_BUTTON_THUMBL -> l3 = down
-            KeyEvent.KEYCODE_BUTTON_THUMBR -> r3 = down
-            else -> return false
-        }
-        if (l3 && r3) {
-            if (event.repeatCount == 0) {
-                handler.removeCallbacks(comboHeld)
-                handler.postDelayed(comboHeld, COMBO_HOLD_MS)
-            }
-        } else {
-            handler.removeCallbacks(comboHeld)
+            KeyEvent.KEYCODE_BUTTON_THUMBL -> ControllerShortcut.sticks(down, ControllerShortcut.r3)
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> ControllerShortcut.sticks(ControllerShortcut.l3, down)
         }
         return false
     }
 
     companion object {
-        private const val COMBO_HOLD_MS = 700L
-
         @Volatile
         var instance: LsfgAccessibilityService? = null
             private set

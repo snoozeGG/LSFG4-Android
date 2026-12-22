@@ -48,6 +48,8 @@ class RootCaptureEngine(private val ctx: Context) {
             everConnected = true
             service = binder?.takeIf { it.pingBinder() }
                 ?.let { IShizukuCaptureService.Stub.asInterface(it) }
+            runCatching { service?.watchSticks(ControllerShortcut.callback) }
+                .onFailure { LsfgLog.w(TAG, "controller shortcut unavailable", it) }
             pendingStart?.let { start ->
                 startCaptureInternal(start.targetPackage, start.width, start.height, start.maxFps)
             }
@@ -56,6 +58,7 @@ class RootCaptureEngine(private val ctx: Context) {
         override fun onServiceDisconnected(name: ComponentName) {
             val wasConnected = everConnected
             service = null
+            ControllerShortcut.lost()
             if (!wasConnected) {
                 errorListener?.onError("Root access denied or su not available")
             }
@@ -106,6 +109,7 @@ class RootCaptureEngine(private val ctx: Context) {
         stopFpsCounter()
         stopFrameGraph()
         runCatching { service?.stopCapture() }
+        if (service != null) ControllerShortcut.lost()
         runCatching { RootService.unbind(connection) }
         service = null
         everConnected = false
