@@ -16,10 +16,10 @@ android {
         minSdk = 29
         targetSdk = 35
         // Goes up with every build, or Android refuses the update.
-        versionCode = 41
+        versionCode = 42
         // versionName (+0.0.1) and devNumber (+1) go up when a release goes up on GitHub. Until then only buildFix does;
         // 0 leaves it out of the name, for the build that is published.
-        versionName = "0.1.5"
+        versionName = "0.1.6"
 
         // ABI filtering is handled by the splits { abi } block below (which
         // both restricts the build set to arm64-v8a/x86_64 and emits per-ABI
@@ -120,8 +120,8 @@ android {
             externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
             // Installs next to the original app instead of replacing it.
             applicationIdSuffix = ".lsfg4"
-            val devNumber = 14
-            val buildFix = 0
+            val devNumber = 15
+            val buildFix = 1
             versionNameSuffix = "-dev$devNumber" + (if (buildFix > 0) " build fix $buildFix" else "") + if (project.hasProperty("withAccessibility")) "-full" else ""
         }
     }

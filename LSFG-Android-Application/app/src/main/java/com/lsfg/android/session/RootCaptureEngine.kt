@@ -51,6 +51,7 @@ class RootCaptureEngine(private val ctx: Context) {
             runCatching { service?.watchSticks(ControllerShortcut.callback) }
                 .onFailure { LsfgLog.w(TAG, "controller shortcut unavailable", it) }
             SolidTouch.attach(ctx, service)
+            KeepScreenRate.attach(ctx, service)
             pendingStart?.let { start ->
                 startCaptureInternal(start.targetPackage, start.width, start.height, start.maxFps)
             }
@@ -61,6 +62,7 @@ class RootCaptureEngine(private val ctx: Context) {
             service = null
             ControllerShortcut.lost()
             SolidTouch.attach(ctx, null)
+            KeepScreenRate.attach(ctx, null)
             if (!wasConnected) {
                 errorListener?.onError("Root access denied or su not available")
             }
@@ -114,6 +116,7 @@ class RootCaptureEngine(private val ctx: Context) {
         if (service != null) {
             ControllerShortcut.lost()
             SolidTouch.detach(ctx)
+            KeepScreenRate.detach(ctx)
         }
         runCatching { RootService.unbind(connection) }
         service = null

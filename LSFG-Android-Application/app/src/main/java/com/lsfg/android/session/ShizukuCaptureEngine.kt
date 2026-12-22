@@ -58,6 +58,7 @@ class ShizukuCaptureEngine(
             runCatching { service?.watchSticks(ControllerShortcut.callback) }
                 .onFailure { LsfgLog.w(TAG, "controller shortcut unavailable", it) }
             SolidTouch.attach(ctx, service)
+            KeepScreenRate.attach(ctx, service)
             val start = pendingStart
             if (start != null) {
                 startCapture(start.targetPackage, start.width, start.height, start.maxFps)
@@ -68,6 +69,7 @@ class ShizukuCaptureEngine(
             service = null
             ControllerShortcut.lost()
             SolidTouch.attach(ctx, null)
+            KeepScreenRate.attach(ctx, null)
         }
     }
 
@@ -136,6 +138,7 @@ class ShizukuCaptureEngine(
         if (service != null) {
             ControllerShortcut.lost()
             SolidTouch.detach(ctx)
+            KeepScreenRate.detach(ctx)
         }
         runCatching { Shizuku.unbindUserService(userServiceArgs(), connection, true) }
         service = null

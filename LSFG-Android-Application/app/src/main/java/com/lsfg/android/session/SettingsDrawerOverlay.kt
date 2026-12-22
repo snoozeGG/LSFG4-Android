@@ -114,6 +114,7 @@ class SettingsDrawerOverlay(
     private var shortcutSeen = false
     private var shortcutHint: TextView? = null
     private var solidTouchHint: TextView? = null
+    private var keepRateHint: TextView? = null
     private var lowFpsHint: TextView? = null
     private var timingStatus: TextView? = null
     private var textFixStatus: TextView? = null
@@ -129,6 +130,8 @@ class SettingsDrawerOverlay(
         override fun run() {
             updateIconHidden()
             SolidTouch.retry(ctx)
+            KeepScreenRate.retry(ctx)
+            keepRateHint?.text = KeepScreenRate.status(ctx)
             solidTouchHint?.text = SolidTouch.status(ctx)
             refreshLowFpsHint()
             refreshTimingHint()
@@ -697,6 +700,18 @@ class SettingsDrawerOverlay(
         panel.addView(divider())
 
         val moreSection = collapsibleSection(panel, "MORE OPTIONS")
+        if (KeepScreenRate.available(ctx)) {
+            moreSection.addView(switchRow(
+                label = "Keep screen at ${KeepScreenRate.highestHz(ctx)} Hz (test)",
+                initial = prefs.keepScreenRate(),
+            ) {
+                Log.i(TAG, "live: keepScreenRate=$it")
+                prefs.setKeepScreenRate(it)
+                KeepScreenRate.onSwitched(ctx)
+                keepRateHint?.text = KeepScreenRate.status(ctx)
+            })
+            moreSection.addView(hint(KeepScreenRate.status(ctx)).also { keepRateHint = it })
+        }
         if (lsfg4Available) {
             moreSection.addView(switchRow(
                 label = "Cleaner motion (LSFG 4, Fixed)",

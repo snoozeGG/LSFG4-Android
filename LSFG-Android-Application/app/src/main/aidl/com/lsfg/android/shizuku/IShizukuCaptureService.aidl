@@ -11,5 +11,9 @@ interface IShizukuCaptureService {
     /** Lets taps through a solid overlay until restored or `client` dies. See TouchLimit. */
     @nullable String liftTouchLimit(IBinder client, @nullable String knownOriginal) = 5;
     boolean restoreTouchLimit(String original) = 6;
+    /** Keeps the screen from slowing down until restored or `client` dies. See RefreshFloor. */
+    String readScreenRate(float hz) = 7;
+    boolean raiseScreenRate(IBinder client, int step, String before) = 8;
+    boolean restoreScreenRate(String before) = 9;
     void destroy() = 16777114;
 }

@@ -15,6 +15,14 @@ class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
 
     override fun restoreTouchLimit(original: String): Boolean = touchLimit.restoreTo(original)
 
+    private val refreshFloor = RefreshFloor()
+
+    override fun readScreenRate(hz: Float): String = refreshFloor.read(hz)
+
+    override fun raiseScreenRate(client: IBinder?, step: Int, before: String): Boolean = refreshFloor.raise(client, step, before)
+
+    override fun restoreScreenRate(before: String): Boolean = refreshFloor.restore(before)
+
     private var sticks: StickWatcher? = null
 
     @Synchronized
@@ -47,6 +55,7 @@ class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
 
     override fun destroy() {
         runCatching { touchLimit.restore() }
+        runCatching { refreshFloor.close() }
         stopCapture()
         sticks?.finish()
         System.exit(0)

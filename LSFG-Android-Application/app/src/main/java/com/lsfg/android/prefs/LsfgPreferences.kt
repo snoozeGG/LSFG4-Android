@@ -574,6 +574,16 @@ class LsfgPreferences(ctx: Context) {
         prefs.edit().apply { if (value == null) remove(KEY_TOUCH_LIMIT) else putString(KEY_TOUCH_LIMIT, value) }.commit()
     }
 
+    /** The screen stays at its highest refresh rate during a session, through Shizuku or root. */
+    fun keepScreenRate(): Boolean = prefs.getBoolean(KEY_KEEP_RATE, false)
+    fun setKeepScreenRate(value: Boolean) = prefs.edit().putBoolean(KEY_KEEP_RATE, value).commit()
+
+    /** The system's refresh rate settings from before a session, until they are put back. */
+    fun screenRateToRestore(): String? = prefs.getString(KEY_RATE_BEFORE, null)
+    fun setScreenRateToRestore(value: String?) {
+        prefs.edit().apply { if (value == null) remove(KEY_RATE_BEFORE) else putString(KEY_RATE_BEFORE, value) }.commit()
+    }
+
     fun setTouchMode(value: Boolean) = prefs.edit().putBoolean(KEY_TOUCH_MODE, value).apply()
 
     /** Calls [onChange] on the main thread. Keep the result; pass it to [stopWatchingTouchMode]. */
@@ -617,6 +627,8 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_LOW_FPS_NOTICE = "low_fps_notice"
         private const val KEY_SOLID_TOUCH = "solid_touch"
         private const val KEY_TOUCH_LIMIT = "touch_limit_to_restore"
+        private const val KEY_KEEP_RATE = "keep_screen_rate"
+        private const val KEY_RATE_BEFORE = "screen_rate_to_restore"
         private const val KEY_DLL_URI = "dll_uri"
         private const val KEY_DLL_NAME = "dll_name"
         private const val KEY_SHADERS_READY = "shaders_ready"
@@ -678,6 +690,6 @@ class LsfgPreferences(ctx: Context) {
             "clean_motion", "adaptive", "adaptive_target_fps",
         )
         /** The DLL belongs to the user's install and the rest depends on it. */
-        private val NOT_EXPORTED = setOf("touch_limit_to_restore", "solid_touch", "shortcut_seen", "dll_uri", "dll_name", "shaders_ready", "legal_accepted")
+        private val NOT_EXPORTED = setOf("touch_limit_to_restore", "screen_rate_to_restore", "keep_screen_rate", "solid_touch", "shortcut_seen", "dll_uri", "dll_name", "shaders_ready", "legal_accepted")
     }
 }
