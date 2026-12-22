@@ -311,6 +311,7 @@ struct State {
     uint32_t presentId = 0;
     Presented next{};              // describes the frame about to be posted; contentNs 0: unknown
     int64_t refreshNs = 0;         // as the display reports it
+    std::atomic<int> generatedNow{0}; // per real frame; less than multiplier on a slow display
     int textBusy = 0, textRest = 0; // frames, see restTextFixWhenBusy()
     int64_t displayWaitNs = 0;     // time this frame spent waiting for the display to take one
     std::mutex timingMu;
@@ -551,6 +552,16 @@ void restTextFixWhenBusy() {
     g.textBusy = 0;
     g.textRest = static_cast<int>(30'000'000'000 / source);
     LSFG_4_0::restTextFix(true);
+}
+
+// How many generated frames the display can show between two real ones, at least one. Any more
+// would be work for nothing, and the wrong ones would be left out. LSFG 3.1 always makes the
+// number it was started with.
+size_t mostGenerated() {
+    const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
+    if (!g.lsfg4 || g.refreshNs <= 0 || source <= 0) return SIZE_MAX;
+    const auto refreshes = std::lround(static_cast<double>(source) / static_cast<double>(g.refreshNs));
+    return static_cast<size_t>(std::max(2L, refreshes) - 1);
 }
 
 // How long a generated frame stays on screen with "Cleaner motion": one display refresh, less a
@@ -2085,8 +2096,9 @@ void workerThread() {
         }
         const auto frameWorkStartedAt = State::Clock::now();
         // The multiplier can change at any time; one frame is made with one value.
-        const size_t outputCount = std::min(g.outputs.size(),
-            static_cast<size_t>(std::max(1, g.multiplier.load(std::memory_order_relaxed))));
+        const size_t outputCount = std::min({g.outputs.size(),
+            static_cast<size_t>(std::max(1, g.multiplier.load(std::memory_order_relaxed))), mostGenerated()});
+        g.generatedNow.store(static_cast<int>(outputCount), std::memory_order_relaxed);
         g.displayWaitNs = 0;
         prof.queueNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
             frameWorkStartedAt - pendingFrame.queuedAt).count();
@@ -2734,6 +2746,7 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     }
     g.workNs.store(0, std::memory_order_relaxed);
     g.sourceIntervalNs.store(0, std::memory_order_relaxed);
+    g.generatedNow.store(0, std::memory_order_relaxed);
     g.textBusy = g.textRest = 0;
     LSFG_4_0::restTextFix(false);
     g.adaptiveNextNs = 0.0;
@@ -2857,7 +2870,12 @@ std::string getEngineStatus() {
     char buf[96];
     std::snprintf(buf, sizeof(buf), " · flow %.2f · x%d", 1.0 / static_cast<double>(g.flowScale), g.multiplier.load() + 1);
     s += buf;
-    if (const int hz = g.refreshHz.load(std::memory_order_relaxed); hz > 0) s += " · " + std::to_string(hz) + " Hz";
+    if (const int hz = g.refreshHz.load(std::memory_order_relaxed); hz > 0) {
+        s += " · " + std::to_string(hz) + " Hz";
+        const int shown = g.generatedNow.load(std::memory_order_relaxed);
+        if (g.adaptiveHz.load(std::memory_order_relaxed) <= 0 && shown > 0 && shown < g.multiplier.load())
+            s += " shows x" + std::to_string(shown + 1);
+    }
     if (LSFG::GpuPriority::granted.load()) s += " · priority";
     if (const int hz = g.adaptiveHz.load(std::memory_order_relaxed); hz > 0 && model == 40) s += " · adaptive " + std::to_string(hz);
     else if (model == 40 && g.cleanMotion.load(std::memory_order_relaxed)) s += " · clean";

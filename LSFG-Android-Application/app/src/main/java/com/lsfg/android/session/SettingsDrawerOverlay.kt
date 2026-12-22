@@ -735,6 +735,10 @@ class SettingsDrawerOverlay(
             prefs.setGpuPriority(it)
             paramsChanged()
         })
+        // The driver decides, and many refuse. Then the switch does nothing, so say it.
+        val engine = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
+        if (initial.gpuPriority && engine.startsWith("LSFG") && " · priority" !in engine)
+            moreSection.addView(hint("This phone doesn't allow it, so it has no effect here."))
         moreSection.addView(switchRow(
             label = "Anti-artifacts",
             initial = initial.antiArtifacts,

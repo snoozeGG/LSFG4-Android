@@ -568,7 +568,8 @@ class OverlayManager(private val ctx: Context) {
         }
         v.post {
             val alpha = (root?.layoutParams as? WindowManager.LayoutParams)?.alpha ?: 1f
-            val overlay = if (alpha < 1f) "Touch mode ON: game shows through ${((1f - alpha) * 100).roundToInt()}% (ghosting)"
+            val overlay = if (gameShown) "Restarting…"
+                else if (alpha < 1f) "Touch mode ON: game shows through ${((1f - alpha) * 100).roundToInt()}% (ghosting)"
                 else "Full overlay"
             v.text = listOf(text, status, overlay, captureError.chunked(70).joinToString("\n")).filter { it.isNotEmpty() }.joinToString("\n")
         }
