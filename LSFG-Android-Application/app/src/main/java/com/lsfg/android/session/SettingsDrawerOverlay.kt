@@ -119,6 +119,7 @@ class SettingsDrawerOverlay(
     private val iconCheck = object : Runnable {
         override fun run() {
             updateIconHidden()
+            SolidTouch.retry(ctx)
             solidTouchHint?.text = SolidTouch.status(ctx)
             mainHandler.postDelayed(this, 2000)
         }

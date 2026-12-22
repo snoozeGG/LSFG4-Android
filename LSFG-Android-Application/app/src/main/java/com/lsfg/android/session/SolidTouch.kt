@@ -83,6 +83,21 @@ object SolidTouch {
         runCatching { done.get(3, java.util.concurrent.TimeUnit.SECONDS) }
     }
 
+    enum class Shizuku { NOT_RUNNING, NOT_ALLOWED, READY }
+
+    fun shizuku(): Shizuku = runCatching {
+        when {
+            !rikka.shizuku.Shizuku.pingBinder() -> Shizuku.NOT_RUNNING
+            rikka.shizuku.Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED -> Shizuku.NOT_ALLOWED
+            else -> Shizuku.READY
+        }
+    }.getOrDefault(Shizuku.NOT_RUNNING)
+
+    /** Tries again while something is missing, such as Shizuku started during the session. */
+    fun retry(ctx: Context) {
+        if (service == null && LsfgPreferences(ctx).solidTouch()) update(ctx)
+    }
+
     /** One line for the in-game menu. */
     fun status(ctx: Context): String = when {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> "Not needed on this Android version."
@@ -90,7 +105,11 @@ object SolidTouch {
         !LsfgPreferences(ctx).touchModeOn() -> "Starts when Touch mode is on."
         active -> "On. The overlay is solid and taps reach the game."
         failed -> "This phone didn't allow it, so the ghosting stays."
-        service == null -> "Waiting for Shizuku. Check that it's running and allowed for this app."
-        else -> "Turning on…"
+        service != null -> "Turning on…"
+        else -> when (shizuku()) {
+            Shizuku.NOT_RUNNING -> "Shizuku isn't running. Open the Shizuku app and start it; this then turns on by itself."
+            Shizuku.NOT_ALLOWED -> "Shizuku is running but doesn't allow this app yet. End the session, then turn this switch off and on in Settings > Overlay and touch."
+            Shizuku.READY -> "Connecting to Shizuku…"
+        }
     }
 }

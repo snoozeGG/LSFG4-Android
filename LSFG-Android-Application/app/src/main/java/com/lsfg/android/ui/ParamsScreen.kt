@@ -65,6 +65,7 @@ import com.lsfg.android.prefs.OverlayMode
 import com.lsfg.android.session.AutoOverlayController
 import com.lsfg.android.session.DllReport
 import com.lsfg.android.session.NativeBridge
+import com.lsfg.android.session.SolidTouch
 import com.lsfg.android.ui.components.SegmentedChoice
 import com.lsfg.android.ui.components.Choice
 import com.lsfg.android.ui.components.IconBadge
@@ -615,6 +616,15 @@ fun OverlayDisplayScreen(nav: NavHostController) {
                 onCheckedChange = {
                     prefs.setSolidTouch(it)
                     solidTouch = it
+                    if (it && state.captureSource != CaptureSource.ROOT) when (SolidTouch.shizuku()) {
+                        SolidTouch.Shizuku.NOT_ALLOWED -> runCatching {
+                            com.lsfg.android.session.ShizukuCaptureEngine.requestPermission(4015)
+                        }
+                        SolidTouch.Shizuku.NOT_RUNNING -> android.widget.Toast.makeText(
+                            ctx, "Start Shizuku first. It has to be running during the session.", android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                        SolidTouch.Shizuku.READY -> Unit
+                    }
                 },
             )
             if (com.lsfg.android.session.PermissionsHelper.hasAccessibilityService(ctx)) ToggleRow(
