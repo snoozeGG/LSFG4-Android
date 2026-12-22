@@ -11,6 +11,20 @@ Frame generation for Android games, using the LSFG 4 model from **your own copy*
 
 ![The Play, Settings and Help tabs](docs/screens.png)
 
+## Privacy
+
+**Your screen never leaves your phone.** To make extra frames, the app has to see the game's picture. It does that on the phone itself and doesn't send it anywhere. From v0.1.3-dev13 on, the app doesn't have Android's internet permission, so Android blocks it from going online. You can check this in the app's permission list.
+
+In Standard capture mode, Android shows its own pop-up about sharing or recording the screen. Every app that captures the screen gets that message; it doesn't mean your screen is sent to anyone.
+
+## Features
+
+- LSFG 4, 3.1 and 3.1 Fast, with a fixed multiplier
+- Adaptive mode (LSFG 4): pick a target fps and the app makes as many frames as it needs
+- Quality, Balanced and Battery presets, and settings remembered for each game
+- An in-game menu: tap the floating icon to open it, or hold the icon to pause
+- With a controller and Shizuku or root capture, hold L3 + R3 to open the menu and hide the icon
+
 ## What you need
 
 - **Lossless Scaling on Steam, updated to version 3.3 or newer.** The app needs its `Lossless.dll`.
@@ -70,7 +84,7 @@ There is no `Lossless.dll` here, new or old, and there won't be:
 - **It isn't ours to share.** It belongs to the developer of Lossless Scaling and is part of a paid app.
 - **An old one wouldn't work for LSFG 4.** The LSFG 4 model first appeared in version 3.3. Older files only contain earlier models.
 
-Please don't ask for the file or post it in Issues. The app reads your copy on your phone and doesn't upload it.
+Please don't ask for the file or post it in Issues. The app reads your copy on your phone and can't upload it, because it has no internet permission.
 
 ## Install
 

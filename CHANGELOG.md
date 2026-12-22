@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.1.3-dev13
+
+**New**
+- **Adaptive mode (LSFG 4):** pick a target fps, from 30 up to your screen's refresh rate, and the app makes as many frames as it needs to get there. With 3.1, the fixed multiplier is used.
+- **Presets:** Quality, Balanced and Battery buttons in the in-game menu.
+- **Per-game settings:** the app can remember your frame generation settings for each game. Turn it on under More options.
+- **Quick pause:** hold the floating icon to pause or resume frame generation.
+- **Floating icon options:** change its opacity and size. It also fades when you're not touching it, which you can turn off.
+- **Hide the icon with a controller:** hold L3 + R3 (press both sticks in) to open the menu instead. Needs Shizuku or root capture.
+- **FPS counter options:** Simple or Detailed, in any corner of the screen.
+- **Quick settings tile:** open the app or end a session from the swipe-down panel.
+- **Backup:** export and import your settings. Lossless.dll is never included.
+
+**Privacy**
+- Removed the internet permission. The app never used it, and now Android blocks it from going online.
+
+**Fixed**
+- The sliders in the in-game menu now show their bar, not just the dot.
+- The floating icon now sticks to all four edges of the screen, not just left and right.
+- Opening a section in the in-game menu now closes the others.
+- The Drawer handle option only shows when you use the drawer style, and it now applies right away.
+- The capture mode buttons no longer cut off their text. MediaProjection is now called Standard.
+
+**Known issues**
+- Touch mode still adds ghosting. A controller is strongly recommended.
+- LSFG 4 can double on-screen labels and sometimes break up a character during fast turns, more so at low frame rates.
+- Many of these features are new and have had little testing on phones. Please report problems in the Issues tab.
+
 ## v0.1.3-dev12
 
 **Better**
