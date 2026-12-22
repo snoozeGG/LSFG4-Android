@@ -187,6 +187,21 @@ class SettingsDrawerOverlay(
     fun setInitialFpsCounterState(enabled: Boolean) { initialFpsCounter = enabled }
     fun setInitialFrameGraphState(enabled: Boolean) { initialFrameGraph = enabled }
 
+    /**
+     * The whole display, in its current rotation. The app's own display metrics can leave out the
+     * status and navigation bars, which put the bottom edge too high up in a fullscreen game.
+     */
+    private fun displaySize(): Pair<Int, Int> {
+        val wm = hostWindowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            runCatching { wm.maximumWindowMetrics.bounds }.getOrNull()
+                ?.takeIf { it.width() > 0 && it.height() > 0 }
+                ?.let { return it.width() to it.height() }
+        }
+        val dm = ctx.resources.displayMetrics
+        return dm.widthPixels to dm.heightPixels
+    }
+
     fun show() {
         if (root != null) return
 
@@ -200,9 +215,9 @@ class SettingsDrawerOverlay(
         val wm = hostCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         hostWindowManager = wm
 
-        val dm = ctx.resources.displayMetrics
-        screenW = dm.widthPixels
-        screenH = dm.heightPixels
+        val (w, h) = displaySize()
+        screenW = w
+        screenH = h
         edgeStripWidthPx = dp(16)
         handleWidthPx = dp(5)
         handleHeightPx = dp(68)
@@ -997,9 +1012,7 @@ class SettingsDrawerOverlay(
         settleAnimator?.cancel()
         settleAnimator = null
 
-        val dm = ctx.resources.displayMetrics
-        val newW = dm.widthPixels
-        val newH = dm.heightPixels
+        val (newW, newH) = displaySize()
         if (newW <= 0 || newH <= 0) return
         val sizeChanged = newW != screenW || newH != screenH
         screenW = newW
@@ -2481,21 +2494,26 @@ class SettingsDrawerOverlay(
     private fun iconButtonLayoutParams(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(iconSizePx, iconSizePx, Gravity.TOP or Gravity.START)
 
-    /** Puts the icon against [drawerEdge], keeping its place along that edge. */
+    /**
+     * Puts the icon against [drawerEdge], keeping its place along that edge. Near a corner it goes
+     * into the corner, so it sticks to both edges.
+     */
     private fun snapIconToEdge() {
         val maxX = (screenW - iconSizePx).coerceAtLeast(0)
         val maxY = (screenH - iconSizePx).coerceAtLeast(0)
         val gap = dp(8)
-        iconX = when (drawerEdge) {
-            DrawerEdge.LEFT -> gap
-            DrawerEdge.RIGHT -> maxX - gap
+        val corner = dp(56)
+        iconX = when {
+            drawerEdge == DrawerEdge.LEFT || (drawerEdge != DrawerEdge.RIGHT && iconX <= corner) -> gap
+            drawerEdge == DrawerEdge.RIGHT || iconX >= maxX - corner -> maxX - gap
             else -> iconX
         }.coerceIn(0, maxX)
-        iconY = when (drawerEdge) {
-            DrawerEdge.TOP -> gap
-            DrawerEdge.BOTTOM -> maxY - gap
+        iconY = when {
+            drawerEdge == DrawerEdge.TOP || (drawerEdge != DrawerEdge.BOTTOM && iconY <= corner) -> gap
+            drawerEdge == DrawerEdge.BOTTOM || iconY >= maxY - corner -> maxY - gap
             else -> iconY
         }.coerceIn(0, maxY)
+        LsfgLog.i(TAG, "icon at $drawerEdge ($iconX, $iconY) on ${screenW}x$screenH")
     }
 
     /**
@@ -2540,7 +2558,7 @@ class SettingsDrawerOverlay(
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     mainHandler.removeCallbacks(longPress)
                     scheduleIconFade()
-                    if (longPressDone) {
+                    if (longPressDone && !iconDragMoved) {
                         // Held to pause or resume; don't open the menu as well.
                         longPressDone = false
                     } else if (iconDragMoved) {
