@@ -27,7 +27,9 @@
 - Fast camera turns can still blur or break up characters, more so at low frame rates.
 - Only tested on a Galaxy S25. Please report problems in the Issues tab.
 
-## v0.1.3-dev13
+## v0.1.4-dev13
+
+*First released as v0.1.3-dev13, which is the version this app shows.*
 
 **New**
 - **Adaptive mode (LSFG 4):** pick a target fps, from 30 up to your screen's refresh rate, and the app makes as many frames as it needs to get there. With 3.1, the fixed multiplier is used.
@@ -69,7 +71,7 @@
 **Still there**
 - LSFG 4 can double on-screen labels and sometimes break up a character during fast turns.
 
-## dev11
+## v0.1.2-dev11
 
 **Fixed**
 - Shizuku capture now works on newer Android versions. It relied on an Android function that was removed in Android 14, so the app received no frames and showed 0.0 fps. Tested on a Galaxy S25.
@@ -80,7 +82,7 @@
 - If Shizuku or root capture gets no frames for about 6 seconds, the app now tells you why.
 - Comparison of LSFG 4, 3.1 Fast and 3.1, with screenshots and numbers, in the README.
 
-## dev9
+## v0.1.1-dev9
 
 First public build.
 

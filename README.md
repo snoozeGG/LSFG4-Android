@@ -23,7 +23,7 @@ Get the game to a steady 30 fps or more first, by lowering its graphics settings
 
 ## Privacy
 
-**Your screen never leaves your phone.** To make extra frames, the app has to see the game's picture. It does that on the phone itself and doesn't send it anywhere. From v0.1.3-dev13 on, the app doesn't have Android's internet permission, so Android blocks it from going online. You can check this in the app's permission list.
+**Your screen never leaves your phone.** To make extra frames, the app has to see the game's picture. It does that on the phone itself and doesn't send it anywhere. From v0.1.4-dev13 on, the app doesn't have Android's internet permission, so Android blocks it from going online. You can check this in the app's permission list.
 
 In Standard capture mode, Android shows its own pop-up about sharing or recording the screen. Every app that captures the screen gets that message; it doesn't mean your screen is sent to anyone.
 
