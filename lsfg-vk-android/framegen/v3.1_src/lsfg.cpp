@@ -8,6 +8,7 @@
 #include "core/instance.hpp"
 #include "pool/shaderpool.hpp"
 #include "common/exception.hpp"
+#include "common/pipeline_cache.hpp"
 #include "common/utils.hpp"
 
 #include <cstdint>
@@ -41,6 +42,7 @@ void LSFG_3_1::initialize(uint64_t deviceUUID,
         .flowScale = flowScale,
         .isHdr = isHdr
     });
+    PipelineCache::open(device->device.handle());
     contexts = std::unordered_map<int32_t, Context>();
 
     device->commandPool = Core::CommandPool(device->device);
@@ -92,6 +94,7 @@ void LSFG_3_1::finalize() {
 
     vkDeviceWaitIdle(device->device.handle());
     contexts.clear();
+    PipelineCache::close(device->device.handle());
     device.reset();
     instance.reset();
 }
@@ -109,6 +112,7 @@ int32_t LSFG_3_1::createContextFromAHB(
 
     const int32_t id = std::rand();
     contexts.emplace(id, Context(*device, in0, in1, outN, extent, format));
+    PipelineCache::save(device->device.handle());
     return id;
 }
 

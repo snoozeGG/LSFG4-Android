@@ -555,11 +555,10 @@ void restTextFixWhenBusy() {
 }
 
 // How many generated frames the display can show between two real ones, at least one. Any more
-// would be work for nothing, and the wrong ones would be left out. LSFG 3.1 always makes the
-// number it was started with.
+// would be work for nothing, and the wrong ones would be left out.
 size_t mostGenerated() {
     const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
-    if (!g.lsfg4 || g.refreshNs <= 0 || source <= 0) return SIZE_MAX;
+    if (g.refreshNs <= 0 || source <= 0) return SIZE_MAX;
     const auto refreshes = std::lround(static_cast<double>(source) / static_cast<double>(g.refreshNs));
     return static_cast<size_t>(std::max(2L, refreshes) - 1);
 }
@@ -1535,6 +1534,8 @@ bool processRealFrameIntoSlot(const AhbImage &src, const AhbImage &dst) {
 
 bool initFramegen(const char *cacheDir) {
     const std::string cache(cacheDir ? cacheDir : "");
+    LSFG::PipelineCache::path = cache.empty() ? "" :
+        cache + (g.performanceMode ? "/lsfg31fast_pipelines.bin" : "/lsfg31_pipelines.bin");
 
     // There are three shader sources, in order of preference for a given
     // session:
@@ -2096,9 +2097,12 @@ void workerThread() {
         }
         const auto frameWorkStartedAt = State::Clock::now();
         // The multiplier can change at any time; one frame is made with one value.
-        const size_t outputCount = std::min({g.outputs.size(),
-            static_cast<size_t>(std::max(1, g.multiplier.load(std::memory_order_relaxed))), mostGenerated()});
-        g.generatedNow.store(static_cast<int>(outputCount), std::memory_order_relaxed);
+        const size_t wanted = std::min(g.outputs.size(),
+            static_cast<size_t>(std::max(1, g.multiplier.load(std::memory_order_relaxed))));
+        const size_t shownCount = std::min(wanted, mostGenerated());
+        // LSFG 3.1 always makes the number it was started with, so some of them are left out.
+        const size_t outputCount = g.lsfg4 ? shownCount : wanted;
+        g.generatedNow.store(static_cast<int>(shownCount), std::memory_order_relaxed);
         g.displayWaitNs = 0;
         prof.queueNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
             frameWorkStartedAt - pendingFrame.queuedAt).count();
@@ -2552,7 +2556,7 @@ void workerThread() {
                 const auto source = std::chrono::nanoseconds(
                     g.sourceIntervalNs.load(std::memory_order_relaxed));
                 if (lowDelay && source.count() > 0 && interval > source) interval = source;
-                const auto slotCount = static_cast<int64_t>(outputCount + 1);
+                const auto slotCount = static_cast<int64_t>(shownCount + 1);
                 auto gap = interval / slotCount;
                 const auto hold = generatedHold();
                 if (lowDelay && hold.count() > 0 && gap > hold) gap = hold;
@@ -2560,7 +2564,10 @@ void workerThread() {
                     const auto left = captureInterval - (State::Clock::now() - frameWorkStartedAt);
                     gap = std::max(left, State::Clock::duration::zero()) / slotCount;
                 }
-                for (size_t i = 0; i < outputCount; ++i) {
+                generatedShown = shownCount;
+                for (size_t k = 0; k < shownCount; ++k) {
+                    // The ones that are spread evenly between the two real frames.
+                    const size_t i = (2 * (k + 1) * (outputCount + 1) / (shownCount + 1) + 1) / 2 - 1;
                     // Frames are waiting in front of the display. When it is exactly as fast as
                     // the output, they would keep doing so and delay everything after them.
                     if (lowDelay && g.clock.piledUp(steadyNowNs())) {

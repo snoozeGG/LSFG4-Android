@@ -117,6 +117,7 @@ class SettingsDrawerOverlay(
     private var lowFpsHint: TextView? = null
     private var timingStatus: TextView? = null
     private var textFixStatus: TextView? = null
+    private var gpuPriorityHint: TextView? = null
     private var lowFpsSource: () -> Int = { 0 }
     private var findSettings: (() -> Unit)? = null
     private var foundSettings: SettingsFinder.Result? = null
@@ -132,6 +133,7 @@ class SettingsDrawerOverlay(
             refreshLowFpsHint()
             refreshTimingHint()
             refreshTextFixStatus()
+            refreshGpuPriorityHint()
             mainHandler.postDelayed(this, 2000)
         }
     }
@@ -228,6 +230,12 @@ class SettingsDrawerOverlay(
             text = ScreenTimingText.status(t, on)
             setTextColor(if (on && text.startsWith("Working")) COLOR_PRIMARY else COLOR_ON_SURFACE_MUTED)
         }
+    }
+
+    private fun refreshGpuPriorityHint() {
+        val engine = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
+        val refused = LsfgPreferences(ctx).load().gpuPriority && engine.startsWith("LSFG") && " · priority" !in engine
+        gpuPriorityHint?.visibility = if (refused) View.VISIBLE else View.GONE
     }
 
     private fun refreshTextFixStatus() {
@@ -736,9 +744,8 @@ class SettingsDrawerOverlay(
             paramsChanged()
         })
         // The driver decides, and many refuse. Then the switch does nothing, so say it.
-        val engine = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
-        if (initial.gpuPriority && engine.startsWith("LSFG") && " · priority" !in engine)
-            moreSection.addView(hint("This phone doesn't allow it, so it has no effect here."))
+        moreSection.addView(hint("This phone doesn't allow it, so it has no effect here.").also { gpuPriorityHint = it })
+        refreshGpuPriorityHint()
         moreSection.addView(switchRow(
             label = "Anti-artifacts",
             initial = initial.antiArtifacts,
