@@ -570,12 +570,28 @@ class OverlayManager(private val ctx: Context) {
         }
     }
 
-    /** Fades in one line at the bottom, and out again after [ms]. */
+    /** True while the floating icon is in the lower half, where it would cover a notice. */
+    var iconAtBottom: () -> Boolean = { false }
+
+    private fun placeNotice(v: TextView) {
+        val lp = v.layoutParams as? FrameLayout.LayoutParams ?: return
+        val dm = ctx.resources.displayMetrics
+        val margin = (dm.density * 20f).toInt()
+        val top = iconAtBottom()
+        // In portrait the FPS counter reaches the middle, so go below it.
+        val fps = fpsView?.takeIf { it.visibility == View.VISIBLE && it.top < dm.heightPixels / 2 && dm.widthPixels < dm.heightPixels }
+        lp.gravity = (if (top) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
+        lp.setMargins(0, if (top) maxOf(margin, (fps?.bottom ?: 0) + margin / 2) else 0, 0, if (top) 0 else margin)
+        v.layoutParams = lp
+    }
+
+    /** Fades in one line away from the icon, and out again after [ms]. */
     fun showNotice(text: String, ms: Long = 5000L) {
         val v = noticeView ?: return
         v.post {
             v.animate().cancel()
             v.text = text
+            placeNotice(v)
             v.visibility = View.VISIBLE
             v.animate().alpha(1f).setStartDelay(0L).setDuration(400L).withEndAction {
                 v.animate().alpha(0f).setStartDelay(ms).setDuration(600L).withEndAction { v.visibility = View.GONE }.start()

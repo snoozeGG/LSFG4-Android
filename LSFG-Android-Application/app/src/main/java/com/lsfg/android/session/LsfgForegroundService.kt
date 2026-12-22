@@ -669,13 +669,14 @@ class LsfgForegroundService : Service() {
         dr.setFindSettingsListener { findSettings() }
         dr.show()
         drawer = dr
+        ov.iconAtBottom = { dr.iconInLowerHalf() }
         monitor?.stop()
         monitor = null
         if (!benchmarkRequested) {
             monitor = SessionMonitor(
                 this, targetPkg,
                 counts = { !finderRunning && LsfgPreferences(this).load().lsfgEnabled },
-                onLowFps = { fps -> overlay?.showNotice("Game running at about $fps fps. LSFG can't raise that.") },
+                onLowFps = { fps -> overlay?.showNotice("Low game fps ($fps). Try lowering graphics.") },
             ).also {
                 it.start()
                 dr.setLowFpsSource { monitor?.lowFps ?: 0 }

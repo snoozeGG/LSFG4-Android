@@ -193,6 +193,10 @@ class SettingsDrawerOverlay(
     fun setFrameGraphListener(l: FrameGraphListener) { frameGraphListener = l }
     fun setLiveParamsListener(l: LiveParamsListener) { liveParamsListener = l }
     fun setFindSettingsListener(l: () -> Unit) { findSettings = l }
+    /** The floating icon rests in the lower half of the screen. */
+    fun iconInLowerHalf(): Boolean =
+        entryMode == OverlayMode.ICON_BUTTON && root != null && iconY + iconSizePx / 2 > screenH / 2
+
     fun setLowFpsSource(source: () -> Int) { lowFpsSource = source }
 
     /** Puts the outcome of Find my settings in the menu. */
@@ -205,7 +209,7 @@ class SettingsDrawerOverlay(
         val fps = lowFpsSource()
         lowFpsHint?.apply {
             visibility = if (fps > 0) View.VISIBLE else View.GONE
-            text = "This game runs at about $fps fps. LSFG can smooth it, but not speed it up. Lowering the game's graphics or resolution may help."
+            text = "The game is running at about $fps fps. Frame generation makes motion look smoother, but doesn't improve the game's own performance. Lowering the game's graphics or resolution may help."
         }
     }
 

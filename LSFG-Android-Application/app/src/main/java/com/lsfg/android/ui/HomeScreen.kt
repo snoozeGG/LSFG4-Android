@@ -409,7 +409,7 @@ fun LastSessionCard(s: SessionSummary, onReport: () -> Unit, onHide: () -> Unit)
         }
         Hint(
             when {
-                s.realFps < 25 -> "The game itself ran slowly. LSFG can't change that; lowering the game's graphics may."
+                s.realFps < 25 -> "The game itself had a low frame rate. Lowering its graphics or resolution may help."
                 s.slowPercent >= 10 -> "The GPU fell behind at times. Try Find my settings in the in-game menu."
                 else -> "Averages while the picture was moving. Saved only on this phone."
             },
