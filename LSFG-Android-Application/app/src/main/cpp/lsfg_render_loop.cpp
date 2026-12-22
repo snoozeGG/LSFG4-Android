@@ -295,7 +295,8 @@ struct State {
     // Adaptive frame generation: the output rate to aim for, 0 when off. Generated frames are
     // placed where each display tick falls between two real frames, so their number varies.
     std::atomic<int> adaptiveHz{0};
-    double adaptivePhase = 0.0; // next tick, in real-frame gaps from the previous real frame
+    double adaptiveNextNs = 0.0;     // next tick, counted from the previous real frame
+    int64_t lastFrameTimestampNs = 0; // capture time of the previous real frame
 };
 
 State g{};
@@ -534,32 +535,38 @@ std::vector<float> generatedPositions() {
 
 // Adaptive mode: which moments between the previous (0) and the newest (1) real frame are shown
 // in this gap, one per display tick at the target rate. Returns the generated positions;
-// `showReal` says whether a tick lands on the new real frame itself.
-std::vector<float> planAdaptive(int targetHz, size_t capacity, bool &showReal) {
+// `showReal` says whether a tick lands on the new real frame itself. Both can be empty in a gap
+// shorter than a tick.
+//
+// `gapNs` is the measured time between the two frames. Ticks follow that and not the game's
+// average pace, which lags behind when the game changes speed and then makes too many or too few.
+std::vector<float> planAdaptive(int targetHz, size_t capacity, int64_t gapNs, bool &showReal) {
     std::vector<float> generated;
     showReal = true;
     const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed));
     if (targetHz <= 0 || source <= 0) return generated;
-    const double step = 1e9 / static_cast<double>(targetHz) / source;
-    if (step >= 1.0) { // the game is already as fast as the target
-        g.adaptivePhase = step;
+    const double period = 1e9 / static_cast<double>(targetHz);
+    if (period >= source) { // the game is already as fast as the target
+        g.adaptiveNextNs = period;
         return generated;
     }
-    // A reset after a hitch or a change in the game's pace.
-    if (!(g.adaptivePhase > 0.0) || g.adaptivePhase > 1.0 + step) g.adaptivePhase = step;
+    double span = static_cast<double>(gapNs);
+    // After a stutter the next frame comes at the usual pace, so there is only time to show a
+    // usual gap's worth of frames.
+    if (span <= 0 || span > source * 1.6) span = source;
+    // A tick close to the new real frame shows that frame; it beats a generated one.
+    const double snap = period * 0.2;
+    if (!(g.adaptiveNextNs > 0.0) || g.adaptiveNextNs > period + snap) g.adaptiveNextNs = period;
     showReal = false;
-    // A tick close to the new real frame shows that frame; it beats a generated one. The margin
-    // also keeps rounding from pushing such a tick into the next gap.
-    const double snap = step * 0.2;
-    for (; g.adaptivePhase <= 1.0 + snap; g.adaptivePhase += step) {
-        if (std::abs(1.0 - g.adaptivePhase) <= snap) showReal = true;
-        else generated.push_back(static_cast<float>(g.adaptivePhase));
+    double t = g.adaptiveNextNs;
+    for (; t <= span + snap; t += period) {
+        if (std::abs(span - t) <= snap) showReal = true;
+        else generated.push_back(static_cast<float>(t / span));
     }
-    g.adaptivePhase -= 1.0;
+    g.adaptiveNextNs = t - span;
     // More ticks than outputs (a very slow game): keep the latest ones.
     if (generated.size() > capacity)
         generated.erase(generated.begin(), generated.end() - static_cast<std::ptrdiff_t>(capacity));
-    if (generated.empty()) showReal = true;
     return generated;
 }
 
@@ -2066,6 +2073,10 @@ void workerThread() {
         destroyAhbImage(g.vk, src);
         AHardwareBuffer_release(ahb);
 
+        const int64_t frameGapNs = g.lastFrameTimestampNs > 0
+            ? pendingFrame.captureTimestampNs - g.lastFrameTimestampNs : 0;
+        g.lastFrameTimestampNs = pendingFrame.captureTimestampNs;
+
         // PROFILE: input copy phase done.
         const auto tCopyDone = State::Clock::now();
 
@@ -2082,7 +2093,7 @@ void workerThread() {
             // LSFG 4 failed to start) keeps the fixed multiplier.
             const bool adaptive = adaptiveHz > 0 && g.lsfg4;
             if (adaptive && !suppressGeneratedFrames)
-                adaptivePositions = planAdaptive(adaptiveHz, g.outputs.size(), adaptiveReal);
+                adaptivePositions = planAdaptive(adaptiveHz, g.outputs.size(), frameGapNs, adaptiveReal);
             try {
                 if (g.lsfg4)
                     LSFG_4_0::present(adaptive ? adaptivePositions : generatedPositions());
@@ -2265,7 +2276,7 @@ void workerThread() {
                 std::vector<const AhbImage *> shown;
                 for (size_t i = 0; i < adaptivePositions.size(); ++i) shown.push_back(&g.outputs[i]);
                 generatedShown = shown.size();
-                if (adaptiveReal || shown.empty()) shown.push_back(&g.inSlot[newSlot]);
+                if (adaptiveReal) shown.push_back(&g.inSlot[newSlot]);
                 const auto tick = std::chrono::nanoseconds(1'000'000'000LL / adaptiveHz);
                 for (size_t i = 0; i < shown.size(); ++i) {
                     timedBlit(*shown[i]);
@@ -2274,6 +2285,19 @@ void workerThread() {
                     std::unique_lock<std::mutex> lock(g.mu);
                     g.pendingCv.wait_until(lock, State::Clock::now() + tick,
                         []{ return g.stopRequested || !g.pending.empty(); });
+                }
+                if (!adaptiveReal) {
+                    // The picture may have stopped changing. Don't leave a generated frame up:
+                    // when nothing new comes in time, show the real one.
+                    const auto settle = std::max(tick, std::chrono::nanoseconds(
+                        g.sourceIntervalNs.load(std::memory_order_relaxed))) * 2;
+                    bool more;
+                    {
+                        std::unique_lock<std::mutex> lock(g.mu);
+                        more = g.pendingCv.wait_until(lock, State::Clock::now() + settle,
+                            []{ return g.stopRequested || !g.pending.empty(); });
+                    }
+                    if (!more) timedBlit(g.inSlot[newSlot]);
                 }
             } else if (suppressGeneratedFrames) {
                 // Very large inter-frame changes make LSFG's occlusion/flow mask
@@ -2478,6 +2502,8 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     }
     g.workNs.store(0, std::memory_order_relaxed);
     g.sourceIntervalNs.store(0, std::memory_order_relaxed);
+    g.adaptiveNextNs = 0.0;
+    g.lastFrameTimestampNs = 0;
     g.postRingHead.store(0, std::memory_order_relaxed);
     for (auto &slot : g.postRingTimestamps) {
         slot.store(0, std::memory_order_relaxed);
@@ -2891,7 +2917,7 @@ void setBypass(bool bypass) {
 void setCleanMotion(bool enabled) { g.cleanMotion.store(enabled, std::memory_order_relaxed); }
 
 void setAdaptiveTarget(int hz) {
-    // The worker thread owns adaptivePhase and resets it itself when it no longer fits.
+    // The worker thread owns adaptiveNextNs and resets it itself when it no longer fits.
     g.adaptiveHz.store(hz > 0 ? std::clamp(hz, 10, 240) : 0, std::memory_order_relaxed);
 }
 
