@@ -9,9 +9,9 @@ Frame generation for Android games, using the LSFG 4 model from **your own copy*
 > [!WARNING]
 > This is an early build. Expect bugs, and please report them in the [Issues tab](../../issues).
 
-![The Play tab, the in-game menu, its other options and Help in v0.1.3-dev14](docs/screens.png)
+![The Play tab, the in-game menu, its other options and Help in v0.1.5-dev14](docs/screens.png)
 
-*v0.1.3-dev14: the Play tab, the in-game menu, its other options and Help.*
+*v0.1.5-dev14: the Play tab, the in-game menu, its other options and Help.*
 
 ## This won't fix a slow game
 

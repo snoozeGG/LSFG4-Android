@@ -16,10 +16,10 @@ android {
         minSdk = 29
         targetSdk = 35
         // Goes up with every build, or Android refuses the update.
-        versionCode = 40
-        // version and devNumber change when a release goes up on GitHub. Until then only buildFix does;
+        versionCode = 41
+        // versionName (+0.0.1) and devNumber (+1) go up when a release goes up on GitHub. Until then only buildFix does;
         // 0 leaves it out of the name, for the build that is published.
-        versionName = "0.1.3"
+        versionName = "0.1.5"
 
         // ABI filtering is handled by the splits { abi } block below (which
         // both restricts the build set to arm64-v8a/x86_64 and emits per-ABI

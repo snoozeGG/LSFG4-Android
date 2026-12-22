@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.3-dev14
+## v0.1.5-dev14
 
 **New**
 - **No ghosting in touch mode:** play with touch and a fully solid picture. Needs Shizuku or root, with any capture mode, and is off by default. It lifts an Android safety limit while you play and puts it back afterwards, so end the session before you type passwords or pay.
