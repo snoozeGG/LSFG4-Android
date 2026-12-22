@@ -11,6 +11,14 @@ Frame generation for Android games, using the LSFG 4 model from **your own copy*
 
 ![The Play, Settings and Help tabs](docs/screens.png)
 
+## This won't fix a slow game
+
+**The app doesn't make your game run faster.** It adds generated frames between the real ones, so motion looks smoother. The game itself still runs at the same speed or a little slower, because the app uses the GPU too.
+
+**If your game only reaches 15 or 20 fps, this app can't fix that.** The counter may show 30 or 40, but the controls will still feel like 15 or 20, and the generated frames will have more artifacts because there is more movement between real frames.
+
+Get the game to a steady 30 fps or more first, by lowering its graphics settings or resolution. Then use this app to make it look smoother.
+
 ## Privacy
 
 **Your screen never leaves your phone.** To make extra frames, the app has to see the game's picture. It does that on the phone itself and doesn't send it anywhere. From v0.1.3-dev13 on, the app doesn't have Android's internet permission, so Android blocks it from going online. You can check this in the app's permission list.
@@ -102,6 +110,7 @@ For a first try, use LSFG 4, 2× and Medium motion detail, with the game capped 
 - **Artifacts in fast motion.** Quick camera turns can still blur or break up characters and double on-screen labels, more so at low frame rates.
 - **It can be too heavy for the GPU.** If total fps drops below real fps, lower Motion detail, use 2×, or switch to 3.1 Fast.
 - **Added delay.** The app works on a screen capture, so controls feel slower than without it.
+- **Shizuku and banking apps.** Shizuku is optional. It needs Developer options and USB debugging, and some banking and e-wallet apps refuse to open while those are on. If yours does, use Standard capture, or turn Developer options off before you open the bank app. That can stop Shizuku, so you may have to start it again.
 - **Few phones tested.** If a phone can't run LSFG 4, the app falls back to LSFG 3.1 and tells you.
 
 ## Updates
@@ -137,7 +146,7 @@ The READMEs in those folders come from the original project and may describe old
 - [DXVK](https://github.com/doitsujin/dxvk), [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools), [volk](https://github.com/zeux/volk), [pe-parse](https://github.com/trailofbits/pe-parse) and [Shizuku](https://github.com/RikkaApps/Shizuku)
 - THS: Lossless Scaling and the LSFG models
 
-Most of the code changes in this fork were written with Claude, an AI assistant.
+Developed and tested by snoozeGG on a Galaxy S25, with most of the code written using Claude, an AI assistant.
 
 ## License
 
