@@ -118,6 +118,8 @@ class SettingsDrawerOverlay(
     private var lowFpsSource: () -> Int = { 0 }
     private var findSettings: (() -> Unit)? = null
     private var foundSettings: SettingsFinder.Result? = null
+    private var findSettingsBox: View? = null
+    private var foundUnseen = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fadeIcon = Runnable { animateIconAlpha(iconRestAlpha * IDLE_ALPHA_FACTOR) }
     private val iconCheck = object : Runnable {
@@ -202,7 +204,16 @@ class SettingsDrawerOverlay(
     /** Puts the outcome of Find my settings in the menu. */
     fun showFoundSettings(r: SettingsFinder.Result) {
         foundSettings = r
+        foundUnseen = true
         rebuildPanel()
+        if (progress > 0.5f) bringFoundIntoView()
+    }
+
+    /** The result is further down the menu, so go there the first time. */
+    private fun bringFoundIntoView() {
+        if (!foundUnseen) return
+        foundUnseen = false
+        findSettingsBox?.let { scrollToSection(it) }
     }
 
     private fun refreshLowFpsHint() {
@@ -473,31 +484,6 @@ class SettingsDrawerOverlay(
             Toast.makeText(ctx, "${preset.label} preset", Toast.LENGTH_SHORT).show()
         })
 
-        val found = foundSettings
-        if (found is SettingsFinder.Result.Found) {
-            frameGenSection.addView(hint(SettingsFinder.text(found)))
-            frameGenSection.addView(actionChipRow(listOf("Use these", "Not now")) { i ->
-                foundSettings = null
-                if (i == 0) {
-                    Log.i(TAG, "live: found settings=${found.setting}")
-                    prefs.setModel(if (found.setting.lsfg4) Model.Lsfg4 else Model.Fast31)
-                    prefs.setFlowScale(found.setting.flowScale)
-                    liveParamsListener?.onParamsChanged()
-                }
-                rebuildPanel()
-            })
-        } else {
-            frameGenSection.addView(actionChipRow(listOf("Find my settings")) {
-                foundSettings = null
-                animateTo(0f)
-                findSettings?.invoke()
-            })
-            frameGenSection.addView(hint(
-                found?.let { SettingsFinder.text(it) }
-                    ?: "Tries a few settings in this game for up to 30 seconds. The picture can stutter meanwhile.",
-            ))
-        }
-
         val lsfg4Available = DllReport.load(File(ctx.filesDir, "spirv"))?.lsfg40Translated == true
         frameGenSection.addView(segmentedRow(
             initial = initial.model(lsfg4Available),
@@ -652,6 +638,36 @@ class SettingsDrawerOverlay(
             prefs.setFpsCounterEnabled(it)
             fpsCounterListener?.onFpsCounterChanged(it)
         })
+
+        // Last in the main section: used now and then, not every time.
+        val findBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        findBox.addView(miniHeader("Not sure what to pick?"))
+        val found = foundSettings
+        if (found is SettingsFinder.Result.Found) {
+            findBox.addView(hint(SettingsFinder.text(found)))
+            findBox.addView(actionChipRow(listOf("Use these", "Not now")) { i ->
+                foundSettings = null
+                if (i == 0) {
+                    Log.i(TAG, "live: found settings=${found.setting}")
+                    prefs.setModel(if (found.setting.lsfg4) Model.Lsfg4 else Model.Fast31)
+                    prefs.setFlowScale(found.setting.flowScale)
+                    liveParamsListener?.onParamsChanged()
+                }
+                rebuildPanel()
+            })
+        } else {
+            findBox.addView(actionChipRow(listOf("Find my settings")) {
+                foundSettings = null
+                animateTo(0f)
+                findSettings?.invoke()
+            })
+            findBox.addView(hint(
+                found?.let { SettingsFinder.text(it) }
+                    ?: "Tries a few settings in this game for up to 30 seconds. The picture can stutter meanwhile.",
+            ))
+        }
+        frameGenSection.addView(findBox)
+        findSettingsBox = findBox
 
         panel.addView(divider())
 
@@ -887,6 +903,7 @@ class SettingsDrawerOverlay(
         anim.start()
         // Cleanup after close: shrink the window back to the edge strip so touches on the
         // game area pass through again.
+        if (target == 1f) anim.doOnEnd { bringFoundIntoView() }
         if (target == 0f) {
             anim.doOnEnd {
                 if (progress == 0f) collapseWindowIfNeeded()
