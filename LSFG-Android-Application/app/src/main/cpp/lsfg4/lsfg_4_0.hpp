@@ -29,8 +29,10 @@ void present(const std::vector<float> &positions);
 // Keeps HUD text from doubling, see text_fix.hpp. Can be switched at any time, from any thread;
 // takes effect with the next frame.
 void setTextFix(bool enabled);
+// Leaves the fix out for a while when the phone has no time for it.
+void restTextFix(bool rest);
 struct TextStatus {
-    bool enabled = false, running = false, found = false;
+    bool enabled = false, running = false, found = false, resting = false;
     float covered = 0, findMs = 0;
     std::string error; // why it could not start
 };

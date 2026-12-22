@@ -9,7 +9,7 @@ GLSLC="${GLSLC:-glslc}"
     echo '#pragma once'
     echo '#include <cstdint>'
     echo 'namespace LSFG_4_0::text_fix_spirv {'
-    for name in luma first down up take_out put_back; do
+    for name in luma first down edge up take_out put_back; do
         echo "inline constexpr uint32_t $name[] ="
         "$GLSLC" -O --target-env=vulkan1.1 -mfmt=c "$name.comp" -o -
         echo ';'

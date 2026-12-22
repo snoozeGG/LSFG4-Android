@@ -1,0 +1,18 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later
+// From 1/8 to 1/16 of the size: the step from tiles to the whole image. Outside the tiles there
+// are only leftovers of older frames, so nothing is known there.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "common.glsl"
+layout(set = 0, binding = 4, rgba16f) writeonly uniform image2D dst;
+void main() {
+    ivec2 p = pixel();
+    if (any(greaterThanEqual(p, imageSize(dst)))) return;
+    ivec2 tile = p / 4;
+    bool known = false;
+    for (uint i = 0u; i < commands[9] && !known; ++i) known = tiles[i] == (uint(tile.y) << 16 | uint(tile.x));
+    if (!known) { imageStore(dst, p, vec4(0.0)); return; }
+    vec2 at = (vec2(p) * 2.0 + 1.0) / vec2(textureSize(sampler2D(texA, smp), 0));
+    imageStore(dst, p, textureLod(sampler2D(texA, smp), at, 0.0));
+}

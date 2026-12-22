@@ -40,9 +40,11 @@ struct Session {
     std::vector<Core::CommandBuffer> commands;
     // The work of a frame only depends on which input is the new one, so each side is
     // recorded once for each mode: the prepass, then one buffer per generated frame.
-    enum Mode : uint8_t { Plain, Looking, Fixing }; // text fix off, on without text, on with text
-    std::array<std::array<std::vector<Core::CommandBuffer>, 3>, 2> recorded;
+    // Text fix: off, looking for text, taking it out, or both.
+    enum Mode : uint8_t { Plain, Looking, Fixing, LookingAndFixing };
+    std::array<std::array<std::vector<Core::CommandBuffer>, 4>, 2> recorded;
     std::unique_ptr<TextFix> text;
+    bool textUsed = false;
     int looked = -1; // the side whose brightness is ready for the text finder
     std::vector<float> positions;
     std::optional<Core::Fence> fence;
@@ -51,7 +53,7 @@ struct Session {
 
 std::unique_ptr<Session> session;
 
-std::atomic<bool> textWanted{false};
+std::atomic<bool> textWanted{false}, textRests{false};
 std::mutex textMutex; // for the status, which other threads ask for
 TextStatus textState;
 
@@ -91,9 +93,10 @@ void submit(Session &s, std::optional<Core::Fence> fence, Record record) {
 
 void recordPrepass(Session &s, const Core::CommandBuffer &cmd, size_t parity, Session::Mode mode = Session::Plain) {
     for (const auto &image : s.in) transfer(cmd, image, true, VK_ACCESS_2_SHADER_READ_BIT);
-    if (mode != Session::Plain) s.text->record_look(cmd, parity);
-    if (mode == Session::Fixing) s.text->record_take_out(cmd, parity);
-    s.graph->record_prepass(cmd, parity, mode == Session::Fixing);
+    const bool fix = (mode & Session::Fixing) != 0;
+    if ((mode & Session::Looking) != 0) s.text->record_look(cmd, parity);
+    if (fix) s.text->record_take_out(cmd, parity);
+    s.graph->record_prepass(cmd, parity, fix);
     for (const auto &image : s.in) transfer(cmd, image, false, VK_ACCESS_2_SHADER_READ_BIT);
 }
 
@@ -143,12 +146,13 @@ namespace {
 Session::Mode textMode(Session &s) {
     TextStatus state;
     state.enabled = textWanted.load(std::memory_order_relaxed);
+    state.resting = state.enabled && textRests.load(std::memory_order_relaxed);
     {
         const std::scoped_lock lock(textMutex);
         state.error = state.enabled ? textState.error : ""; // off and on again tries once more
     }
     auto mode = Session::Plain;
-    if (state.enabled && state.error.empty()) {
+    if (state.enabled && !state.resting && state.error.empty()) {
         try {
             if (!s.text) {
                 auto text = std::make_unique<TextFix>(s.vk.device, s.in[0], s.in[1], s.outputs);
@@ -157,12 +161,16 @@ Session::Mode textMode(Session &s) {
                 submit(s, done, [&](const Core::CommandBuffer &cmd) { text->initialize(cmd); });
                 if (!done.wait(s.vk.device)) throw std::runtime_error("the text fix timed out");
                 for (auto &side : s.recorded)
-                    for (auto m : {Session::Looking, Session::Fixing}) side.at(m).clear();
+                    for (auto m : {Session::Looking, Session::Fixing, Session::LookingAndFixing}) side.at(m).clear();
                 s.text = std::move(text);
                 s.looked = -1;
                 PipelineCache::save(s.vk.device.handle());
             }
-            mode = s.text->update(s.looked) ? Session::Fixing : Session::Looking;
+            // HUD text stays for long, so every other frame is enough to find it.
+            const bool look = s.frame % 2 == 0;
+            mode = static_cast<Session::Mode>((s.text->update(s.looked) ? Session::Fixing : 0) | (look ? Session::Looking : 0));
+            s.looked = look ? static_cast<int>(s.frame % 2) : -1;
+            s.textUsed = true;
             const auto now = s.text->status();
             state.running = now.running;
             state.found = now.found;
@@ -174,10 +182,11 @@ Session::Mode textMode(Session &s) {
             state.error = e.what();
             mode = Session::Plain;
         }
-    } else if (s.text && s.looked >= 0) {
+    } else if (s.text && s.textUsed) {
         s.text->forget(); // switched off: start fresh when it comes back
+        s.textUsed = false;
+        s.looked = -1;
     }
-    s.looked = mode == Session::Plain ? -1 : static_cast<int>(s.frame % 2);
     const std::scoped_lock lock(textMutex);
     textState = state;
     return mode;
@@ -214,7 +223,7 @@ void present(const std::vector<float> &positions) {
             if (i == 0) {
                 recordPrepass(s, cmd, parity, mode);
             } else {
-                const bool fix = mode == Session::Fixing;
+                const bool fix = (mode & Session::Fixing) != 0;
                 if (fix) // the real frames, which the text comes from
                     for (const auto &image : s.in) transfer(cmd, image, true, VK_ACCESS_2_SHADER_READ_BIT);
                 transfer(cmd, s.outputs[i - 1], true, VK_ACCESS_2_SHADER_WRITE_BIT);
@@ -238,6 +247,8 @@ void present(const std::vector<float> &positions) {
 }
 
 void setTextFix(bool enabled) { textWanted.store(enabled, std::memory_order_relaxed); }
+
+void restTextFix(bool rest) { textRests.store(rest, std::memory_order_relaxed); }
 
 TextStatus textStatus() {
     const std::scoped_lock lock(textMutex);

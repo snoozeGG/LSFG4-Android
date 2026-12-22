@@ -65,15 +65,17 @@ private:
         VkPipeline pipeline = VK_NULL_HANDLE;
         VkDescriptorSet set = VK_NULL_HANDLE;
         VkExtent2D size{};
+        int perTile = 0; // work groups along one side of a tile; 0 covers the whole image
     };
     struct Pictures { const LSFG::Core::Image *a = nullptr, *b = nullptr, *c = nullptr, *out = nullptr; };
 
     void build(const LSFG::Core::Image &in0, const LSFG::Core::Image &in1,
                const std::vector<LSFG::Core::Image> &outputs);
     void release();
-    Shared share(size_t bytes);
+    Shared share(size_t bytes, VkBufferUsageFlags usage = 0);
+    void flush(const Shared &shared) const;
     VkPipeline pipeline(const uint32_t *code, size_t bytes);
-    Step step(VkPipeline pipeline, const Pictures &pictures, const Shared *shared, VkExtent2D size);
+    Step step(VkPipeline pipeline, const Pictures &pictures, const Shared *shared, VkExtent2D size, int perTile = 0);
     void run(const LSFG::Core::CommandBuffer &cmd, const Step &step) const;
     void find();
 
@@ -84,6 +86,7 @@ private:
     std::vector<LSFG::Core::Image> levels_;
     std::array<Shared, 2> luma_;
     Shared mask_;
+    Shared tiles_; // where there is text: the sizes of the indirect dispatches, then the tiles
     VkSampler sampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
@@ -97,6 +100,7 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     std::vector<uint8_t> frame_, marks_;
+    std::vector<uint32_t> places_; // the tiles with marks
     bool frameReady_ = false, marksReady_ = false, restart_ = false, stop_ = false, marksFound_ = false;
     TextFixStatus status_;
     bool found_ = false; // what mask_ holds; only used by update()

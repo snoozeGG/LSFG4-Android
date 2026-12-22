@@ -6,7 +6,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #include "common.glsl"
 layout(set = 0, binding = 4, rgba16f) uniform image2D dst;
 void main() {
-    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(dst);
+    ivec2 p = pixel(), size = imageSize(dst);
     if (any(greaterThanEqual(p, size))) return;
     vec4 here = imageLoad(dst, p);
     float known = min(here.a * 2.0, 1.0);

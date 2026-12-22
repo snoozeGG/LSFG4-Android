@@ -311,6 +311,7 @@ struct State {
     uint32_t presentId = 0;
     Presented next{};              // describes the frame about to be posted; contentNs 0: unknown
     int64_t refreshNs = 0;         // as the display reports it
+    int textBusy = 0, textRest = 0; // frames, see restTextFixWhenBusy()
     int64_t displayWaitNs = 0;     // time this frame spent waiting for the display to take one
     std::mutex timingMu;
     ScreenTiming onScreen[2];      // measured with steadier timing off and on
@@ -532,6 +533,24 @@ constexpr int kLowDelayQueueDepth = 4;
 // one is known: many phones stay at 60 Hz in a game although the display can do 120.
 int64_t displayPeriodNs() {
     return g.refreshNs > 0 ? g.refreshNs : g.vsyncPeriodNs.load(std::memory_order_relaxed);
+}
+
+// Frames in time matter more than clean text. When the work takes nearly all of the time there is
+// for two seconds, the text fix pauses for half a minute; it is back later than it left, so that
+// it doesn't keep switching.
+void restTextFixWhenBusy() {
+    const int64_t work = g.workNs.load(std::memory_order_relaxed);
+    const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
+    if (source <= 0) return;
+    if (g.textRest > 0) {
+        if (--g.textRest == 0) LSFG_4_0::restTextFix(false);
+        return;
+    }
+    g.textBusy = work * 5 > source * 4 ? g.textBusy + 1 : std::max(0, g.textBusy - 2);
+    if (g.textBusy * source < 2'000'000'000) return;
+    g.textBusy = 0;
+    g.textRest = static_cast<int>(30'000'000'000 / source);
+    LSFG_4_0::restTextFix(true);
 }
 
 // How long a generated frame stays on screen with "Cleaner motion": one display refresh, less a
@@ -2578,6 +2597,7 @@ void workerThread() {
                     + std::max<int64_t>(0, blitWorkNsThisFrame - g.displayWaitNs);
                 const int64_t old = g.workNs.load(std::memory_order_relaxed);
                 g.workNs.store(old == 0 ? work : old + (work - old) / 8, std::memory_order_relaxed);
+                restTextFixWhenBusy();
             }
             prof.samples++;
             if (prof.samples >= kProfileWindow) {
@@ -2714,6 +2734,8 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     }
     g.workNs.store(0, std::memory_order_relaxed);
     g.sourceIntervalNs.store(0, std::memory_order_relaxed);
+    g.textBusy = g.textRest = 0;
+    LSFG_4_0::restTextFix(false);
     g.adaptiveNextNs = 0.0;
     g.lastFrameTimestampNs = 0;
     g.clock.reset();
@@ -3177,6 +3199,7 @@ std::string getTextFixStatus() {
     const auto t = LSFG_4_0::textStatus();
     if (!t.enabled) return "";
     if (!t.error.empty()) return "Couldn't start: " + t.error;
+    if (t.resting) return "Paused for a moment: the phone is too busy.";
     if (!t.running) return "Starting…";
     if (!t.found) return "On. Nothing to fix right now.";
     char buf[96];

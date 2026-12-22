@@ -25,8 +25,39 @@ namespace {
 
 constexpr uint32_t kLevels = 6; // letters up to about 64 pixels wide get filled in smoothly
 
+// Text covers little of the screen, so most passes only run on tiles of 64x64 pixels with text in
+// or next to them. For each size of a pass there is one indirect dispatch, over all tiles.
+constexpr int kTile = 64;
+constexpr size_t kDispatches = 4; // tiles 8, 4, 2 and 1 work groups wide
+constexpr size_t kTilesAt = kDispatches * 3;
+size_t dispatch_of(int perTile) { return perTile == 8 ? 0 : perTile == 4 ? 1 : perTile == 2 ? 2 : 3; }
+
+// marks: half size. Returns y << 16 | x of the tiles to work on.
+std::vector<uint32_t> tiles_with_marks(const std::vector<uint8_t> &marks, int stride, int height) {
+    constexpr int half = kTile / 2;
+    const int across = (stride + half - 1) / half, down = (height + half - 1) / half;
+    std::vector<uint8_t> marked(static_cast<size_t>(across) * static_cast<size_t>(down), 0);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < stride; ++x)
+            if (marks[static_cast<size_t>(y) * static_cast<size_t>(stride) + static_cast<size_t>(x)] != 0) {
+                marked[static_cast<size_t>(y / half) * static_cast<size_t>(across) + static_cast<size_t>(x / half)] = 1;
+                x |= half - 1; // on to the next tile
+            }
+    std::vector<uint32_t> tiles;
+    for (int y = 0; y < down; ++y)
+        for (int x = 0; x < across; ++x) {
+            bool use = false;
+            for (int j = std::max(0, y - 1); j <= std::min(down - 1, y + 1); ++j)
+                for (int i = std::max(0, x - 1); i <= std::min(across - 1, x + 1); ++i)
+                    use |= marked[static_cast<size_t>(j) * static_cast<size_t>(across) + static_cast<size_t>(i)] != 0;
+            if (use) tiles.push_back(static_cast<uint32_t>(y) << 16 | static_cast<uint32_t>(x));
+        }
+    return tiles;
+}
+
 struct Push {
     int32_t width, height, stride; // half size; stride in words
+    int32_t perTile;
 };
 
 void check(VkResult result, const char *what) {
@@ -78,7 +109,7 @@ TextFix::~TextFix() {
 
 void TextFix::release() {
     const VkDevice dev = device_.handle();
-    for (auto *s : {&luma_[0], &luma_[1], &mask_}) {
+    for (auto *s : {&luma_[0], &luma_[1], &mask_, &tiles_}) {
         if (s->bytes != nullptr) vkUnmapMemory(dev, s->memory);
         if (s->buffer != VK_NULL_HANDLE) vkDestroyBuffer(dev, s->buffer, nullptr);
         if (s->memory != VK_NULL_HANDLE) vkFreeMemory(dev, s->memory, nullptr);
@@ -96,13 +127,20 @@ void TextFix::release() {
     sampler_ = VK_NULL_HANDLE;
 }
 
-TextFix::Shared TextFix::share(size_t bytes) {
+void TextFix::flush(const Shared &shared) const {
+    if (shared.coherent) return;
+    const VkMappedMemoryRange range{
+        .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = shared.memory, .size = VK_WHOLE_SIZE};
+    vkFlushMappedMemoryRanges(device_.handle(), 1, &range);
+}
+
+TextFix::Shared TextFix::share(size_t bytes, VkBufferUsageFlags usage) {
     const VkDevice dev = device_.handle();
     Shared s;
     const VkBufferCreateInfo info{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = bytes,
-        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | usage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     check(vkCreateBuffer(dev, &info, nullptr, &s.buffer), "text fix: buffer");
@@ -172,9 +210,9 @@ VkPipeline TextFix::pipeline(const uint32_t *code, size_t bytes) {
     return result;
 }
 
-TextFix::Step TextFix::step(VkPipeline pipeline, const Pictures &pictures, const Shared *shared, VkExtent2D size) {
+TextFix::Step TextFix::step(VkPipeline pipeline, const Pictures &pictures, const Shared *shared, VkExtent2D size, int perTile) {
     const VkDevice dev = device_.handle();
-    Step s{.pipeline = pipeline, .size = size};
+    Step s{.pipeline = pipeline, .size = size, .perTile = perTile};
     const VkDescriptorSetAllocateInfo allocate{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .descriptorPool = pool_,
@@ -183,6 +221,7 @@ TextFix::Step TextFix::step(VkPipeline pipeline, const Pictures &pictures, const
     };
     check(vkAllocateDescriptorSets(dev, &allocate, &s.set), "text fix: descriptors");
     std::array<VkDescriptorImageInfo, 5> images{};
+    const VkDescriptorBufferInfo tiles{tiles_.buffer, 0, VK_WHOLE_SIZE};
     const VkDescriptorBufferInfo buffer{shared != nullptr ? shared->buffer : VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
     std::vector<VkWriteDescriptorSet> writes;
     const auto write = [&](uint32_t binding, VkDescriptorType type) {
@@ -193,7 +232,7 @@ TextFix::Step TextFix::step(VkPipeline pipeline, const Pictures &pictures, const
             .descriptorCount = 1,
             .descriptorType = type,
             .pImageInfo = binding < 5 ? &images.at(binding) : nullptr,
-            .pBufferInfo = binding == 5 ? &buffer : nullptr,
+            .pBufferInfo = binding == 5 ? &buffer : binding == 6 ? &tiles : nullptr,
         });
     };
     images[0].sampler = sampler_;
@@ -206,6 +245,7 @@ TextFix::Step TextFix::step(VkPipeline pipeline, const Pictures &pictures, const
         write(i + 1, i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
     }
     if (shared != nullptr) write(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    write(6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     vkUpdateDescriptorSets(dev, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     return s;
 }
@@ -224,6 +264,8 @@ void TextFix::build(const Core::Image &in0, const Core::Image &in1, const std::v
     luma_[0] = share(bytes);
     luma_[1] = share(bytes);
     mask_ = share(bytes);
+    const size_t most = ((size.width + kTile - 1) / kTile + 1) * ((size.height + kTile - 1) / kTile + 1);
+    tiles_ = share((kTilesAt + most) * sizeof(uint32_t), VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
 
     const VkSamplerCreateInfo samplerInfo{
         .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -235,10 +277,11 @@ void TextFix::build(const Core::Image &in0, const Core::Image &in1, const std::v
     };
     check(vkCreateSampler(dev, &samplerInfo, nullptr, &sampler_), "text fix: sampler");
 
-    constexpr std::array<VkDescriptorType, 6> types{
+    constexpr std::array<VkDescriptorType, 7> types{
         VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
-    std::array<VkDescriptorSetLayoutBinding, 6> bindings{};
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+    std::array<VkDescriptorSetLayoutBinding, 7> bindings{};
     for (uint32_t i = 0; i < bindings.size(); ++i)
         bindings.at(i) = {.binding = i, .descriptorType = types.at(i), .descriptorCount = 1,
                           .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
@@ -263,7 +306,7 @@ void TextFix::build(const Core::Image &in0, const Core::Image &in1, const std::v
         {VK_DESCRIPTOR_TYPE_SAMPLER, sets},
         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, sets * 3},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets * 2},
     }};
     const VkDescriptorPoolCreateInfo poolInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -276,19 +319,24 @@ void TextFix::build(const Core::Image &in0, const Core::Image &in1, const std::v
     using namespace text_fix_spirv;
     const auto lumaPipe = pipeline(luma, sizeof(luma)), firstPipe = pipeline(first, sizeof(first));
     const auto downPipe = pipeline(down, sizeof(down)), upPipe = pipeline(up, sizeof(up));
+    const auto edgePipe = pipeline(edge, sizeof(edge));
     const auto takePipe = pipeline(take_out, sizeof(take_out)), putPipe = pipeline(put_back, sizeof(put_back));
     const std::array<const Core::Image *, 2> in{&in0, &in1};
     for (size_t p = 0; p < 2; ++p) {
         look_.at(p) = step(lumaPipe, {.a = in.at(p)}, &luma_.at(p), {static_cast<uint32_t>(stride_ / 4), half_.height});
-        first_.at(p) = step(firstPipe, {.a = in.at(p), .out = &levels_[0]}, &mask_, half_);
+        first_.at(p) = step(firstPipe, {.a = in.at(p), .out = &levels_[0]}, &mask_, half_, 4);
         takeOut_.at(p) = step(takePipe, {.a = in.at(p), .b = &levels_[0], .out = &clean_.at(p)}, &mask_, size);
         for (const auto &o : outputs)
-            putBack_.at(p).push_back(step(putPipe, {.a = in.at(1 - p), .b = in.at(p), .c = &clean_.at(p), .out = &o}, &mask_, size));
+            putBack_.at(p).push_back(step(putPipe, {.a = in.at(1 - p), .b = in.at(p), .c = &clean_.at(p), .out = &o}, &mask_, size, 8));
     }
+    // A tile is 4, 2 and 1 groups wide on the first three levels. The rest are tiny.
+    const auto perTile = [](size_t l) { return l < 3 ? 4 >> l : 0; };
     for (size_t l = 1; l < kLevels; ++l)
-        pyramid_.push_back(step(downPipe, {.a = &levels_[l - 1], .out = &levels_[l]}, nullptr, levels_[l].getExtent()));
+        pyramid_.push_back(step(l == 3 ? edgePipe : downPipe, {.a = &levels_[l - 1], .out = &levels_[l]}, nullptr,
+                                levels_[l].getExtent(), perTile(l)));
     for (size_t l = kLevels - 1; l-- > 0;)
-        pyramid_.push_back(step(upPipe, {.a = &levels_[l + 1], .out = &levels_[l]}, nullptr, levels_[l].getExtent()));
+        pyramid_.push_back(step(upPipe, {.a = &levels_[l + 1], .out = &levels_[l]}, nullptr,
+                                levels_[l].getExtent(), perTile(l)));
 }
 
 void TextFix::initialize(const Core::CommandBuffer &cmd) {
@@ -313,10 +361,14 @@ void TextFix::initialize(const Core::CommandBuffer &cmd) {
 }
 
 void TextFix::run(const Core::CommandBuffer &cmd, const Step &s) const {
-    const Push push{static_cast<int32_t>(half_.width), static_cast<int32_t>(half_.height), stride_ / 4};
+    const Push push{static_cast<int32_t>(half_.width), static_cast<int32_t>(half_.height), stride_ / 4, s.perTile};
     vkCmdBindPipeline(cmd.handle(), VK_PIPELINE_BIND_POINT_COMPUTE, s.pipeline);
     vkCmdBindDescriptorSets(cmd.handle(), VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &s.set, 0, nullptr);
     vkCmdPushConstants(cmd.handle(), layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    if (s.perTile != 0) {
+        vkCmdDispatchIndirect(cmd.handle(), tiles_.buffer, dispatch_of(s.perTile) * 3 * sizeof(uint32_t));
+        return;
+    }
     vkCmdDispatch(cmd.handle(), (s.size.width + 7) / 8, (s.size.height + 7) / 8, 1);
 }
 
@@ -355,10 +407,16 @@ bool TextFix::update(int looked) {
             found_ = marksFound_;
             if (found_) {
                 std::memcpy(mask_.bytes, marks_.data(), bytes);
-                if (!mask_.coherent) {
-                    const auto r = range(mask_);
-                    vkFlushMappedMemoryRanges(dev, 1, &r);
+                flush(mask_);
+                auto *words = reinterpret_cast<uint32_t *>(tiles_.bytes);
+                const auto count = static_cast<uint32_t>(places_.size());
+                for (const int perTile : {8, 4, 2, 1}) {
+                    auto *command = words + dispatch_of(perTile) * 3;
+                    command[0] = count * static_cast<uint32_t>(perTile * perTile);
+                    command[1] = command[2] = 1;
                 }
+                std::copy(places_.begin(), places_.end(), words + kTilesAt);
+                flush(tiles_);
             }
         }
         // If the finder is still busy with an older frame, a newer one simply takes its place.
@@ -412,12 +470,17 @@ void TextFix::find() {
         lock.unlock();
         const auto began = std::chrono::steady_clock::now();
         const auto &marks = finder.step(frame.data());
+        std::vector<uint32_t> places;
+        if (finder.found()) places = tiles_with_marks(marks, stride_, static_cast<int>(half_.height));
         const float took = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - began).count();
         ms = ms == 0 ? took : ms + (took - ms) * .05F;
         lock.lock();
         if (restart_) continue; // meant for frames that no longer count
         marksFound_ = finder.found();
-        if (marksFound_) marks_.assign(marks.begin(), marks.end());
+        if (marksFound_) {
+            marks_.assign(marks.begin(), marks.end());
+            places_.swap(places);
+        }
         marksReady_ = true;
         status_ = {.running = true, .found = marksFound_, .covered = finder.covered(), .findMs = ms};
     }
