@@ -81,6 +81,18 @@ data class LsfgConfig(
     /** Adaptive mode needs LSFG 4; with 3.1 the fixed multiplier applies. */
     fun adaptiveActive(): Boolean = adaptiveEnabled && lsfg4Enabled
 
+    /** The preset these settings match, or null when the user has their own mix. */
+    fun activePreset(): QuickPreset? {
+        fun detail(v: Float) = kotlin.math.abs(flowScale - v) < 0.01f
+        return when {
+            adaptiveEnabled || multiplier != 2 -> null
+            lsfg4Enabled && cleanMotion && detail(0.75f) -> QuickPreset.QUALITY
+            lsfg4Enabled && cleanMotion && detail(0.5f) -> QuickPreset.BALANCED
+            !lsfg4Enabled && performanceMode && detail(0.25f) -> QuickPreset.BATTERY
+            else -> null
+        }
+    }
+
     /**
      * How many frames per real frame the engine makes room for. In adaptive mode the number
      * varies, and a gap without a real frame needs one more, so this covers the target from a

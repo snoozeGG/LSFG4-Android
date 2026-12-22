@@ -473,16 +473,7 @@ class SettingsDrawerOverlay(
         frameGenSection.addView(hint("").also { lowFpsHint = it })
         refreshLowFpsHint()
 
-        frameGenSection.addView(miniHeader("Presets"))
-        frameGenSection.addView(actionChipRow(QuickPreset.values().map { it.label }) { i ->
-            val preset = QuickPreset.values()[i]
-            Log.i(TAG, "live: preset=$preset")
-            prefs.applyPreset(preset)
-            bypassListener?.onBypassChanged(false)
-            liveParamsListener?.onParamsChanged()
-            rebuildPanel()
-            Toast.makeText(ctx, "${preset.label} preset", Toast.LENGTH_SHORT).show()
-        })
+        frameGenSection.addView(presetRow(prefs))
 
         val lsfg4Available = DllReport.load(File(ctx.filesDir, "spirv"))?.lsfg40Translated == true
         frameGenSection.addView(segmentedRow(
@@ -495,7 +486,7 @@ class SettingsDrawerOverlay(
         ) {
             Log.i(TAG, "live: model=$it")
             prefs.setModel(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
         frameGenSection.addView(sectionSpacer(8))
 
@@ -513,7 +504,7 @@ class SettingsDrawerOverlay(
             prefs.setAdaptiveEnabled(it)
             fixedBox.visibility = if (it) View.GONE else View.VISIBLE
             adaptiveBox.visibility = if (it) View.VISIBLE else View.GONE
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
         frameGenSection.addView(fixedBox)
         frameGenSection.addView(adaptiveBox)
@@ -547,7 +538,7 @@ class SettingsDrawerOverlay(
                         if (!dragging) {
                             prefs.setMultiplier(m)
                             Log.i(TAG, "live: multiplier tap → $m")
-                            liveParamsListener?.onParamsChanged()
+                            paramsChanged()
                         }
                     }
                 }
@@ -556,7 +547,7 @@ class SettingsDrawerOverlay(
                     dragging = false
                     prefs.setMultiplier(pendingMultiplier)
                     Log.i(TAG, "live: multiplier release → $pendingMultiplier")
-                    liveParamsListener?.onParamsChanged()
+                    paramsChanged()
                 }
             })
         })
@@ -592,7 +583,7 @@ class SettingsDrawerOverlay(
                         if (!dragging) {
                             prefs.setFlowScale(f)
                             Log.i(TAG, "live: flowScale tap → $f")
-                            liveParamsListener?.onParamsChanged()
+                            paramsChanged()
                         }
                     }
                 }
@@ -601,7 +592,7 @@ class SettingsDrawerOverlay(
                     dragging = false
                     prefs.setFlowScale(pendingFlowScale)
                     Log.i(TAG, "live: flowScale release → $pendingFlowScale")
-                    liveParamsListener?.onParamsChanged()
+                    paramsChanged()
                 }
             })
         })
@@ -618,7 +609,7 @@ class SettingsDrawerOverlay(
                     Log.i(TAG, "live: found settings=${found.setting}")
                     prefs.setModel(if (found.setting.lsfg4) Model.Lsfg4 else Model.Fast31)
                     prefs.setFlowScale(found.setting.flowScale)
-                    liveParamsListener?.onParamsChanged()
+                    paramsChanged()
                 }
                 rebuildPanel()
             })
@@ -682,6 +673,7 @@ class SettingsDrawerOverlay(
             ) {
                 prefs.setCleanMotion(it)
                 NativeBridge.setCleanMotion(it)
+                refreshPresetRow()
             })
         }
         moreSection.addView(switchRow(
@@ -698,7 +690,7 @@ class SettingsDrawerOverlay(
         ) {
             Log.i(TAG, "live: hdr=$it")
             prefs.setHdr(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
         moreSection.addView(switchRow(
             label = "GPU priority (lower delay)",
@@ -706,7 +698,7 @@ class SettingsDrawerOverlay(
         ) {
             Log.i(TAG, "live: gpuPriority=$it")
             prefs.setGpuPriority(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
         moreSection.addView(switchRow(
             label = "Anti-artifacts",
@@ -733,7 +725,7 @@ class SettingsDrawerOverlay(
             ) {
                 Log.i(TAG, "live: framegenFp16=$it")
                 prefs.setFramegenFp16(it)
-                liveParamsListener?.onParamsChanged()
+                paramsChanged()
             })
         }
 
@@ -1684,11 +1676,11 @@ class SettingsDrawerOverlay(
         ) {
             Log.i(TAG, "live: gpuPost=$it")
             prefs.setGpuPostProcessingEnabled(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
         gpuSection.addView(gpuStageChipRow(initial.gpuPostProcessingStage) {
             prefs.setGpuPostProcessingStage(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
 
         gpuSection.addView(miniHeader("Scaling"))
@@ -1697,7 +1689,7 @@ class SettingsDrawerOverlay(
             initial = initial.gpuPostProcessingMethod,
         ) {
             prefs.setGpuPostProcessingMethod(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
 
         val gpuScaleValue = TextView(ctx).apply {
@@ -1720,13 +1712,13 @@ class SettingsDrawerOverlay(
                     gpuScaleValue.text = "%.2fx".format(scale)
                     if (fromUser) {
                         prefs.setGpuUpscaleFactor(scale)
-                        if (!dragging) liveParamsListener?.onParamsChanged()
+                        if (!dragging) paramsChanged()
                     }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     dragging = false
-                    liveParamsListener?.onParamsChanged()
+                    paramsChanged()
                 }
             })
         })
@@ -1737,7 +1729,7 @@ class SettingsDrawerOverlay(
             initial = initial.gpuPostProcessingMethod,
         ) {
             prefs.setGpuPostProcessingMethod(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
 
         gpuSection.addView(miniHeader("Sharpen & color"))
@@ -1746,7 +1738,7 @@ class SettingsDrawerOverlay(
             initial = initial.gpuPostProcessingMethod,
         ) {
             prefs.setGpuPostProcessingMethod(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
 
         val gpuAdvanced = collapsibleSection(gpuSection, "ADVANCED", initiallyExpanded = false)
@@ -1771,13 +1763,13 @@ class SettingsDrawerOverlay(
                     gpuSharpnessValue.text = "${(sharpness * 100f).toInt()}%"
                     if (fromUser) {
                         prefs.setGpuSharpness(sharpness)
-                        if (!dragging) liveParamsListener?.onParamsChanged()
+                        if (!dragging) paramsChanged()
                     }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     dragging = false
-                    liveParamsListener?.onParamsChanged()
+                    paramsChanged()
                 }
             })
         })
@@ -1802,13 +1794,13 @@ class SettingsDrawerOverlay(
                     gpuStrengthValue.text = "${(strength * 100f).toInt()}%"
                     if (fromUser) {
                         prefs.setGpuStrength(strength)
-                        if (!dragging) liveParamsListener?.onParamsChanged()
+                        if (!dragging) paramsChanged()
                     }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     dragging = false
-                    liveParamsListener?.onParamsChanged()
+                    paramsChanged()
                 }
             })
         })
@@ -1827,7 +1819,7 @@ class SettingsDrawerOverlay(
         ) {
             Log.i(TAG, "live: npuPost=$it available=$npuAvailable")
             prefs.setNpuPostProcessingEnabled(it && npuAvailable)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
 
         val npuAmountValue = TextView(ctx).apply {
@@ -1850,19 +1842,19 @@ class SettingsDrawerOverlay(
                     npuAmountValue.text = "${(amount * 100f).toInt()}%"
                     if (fromUser) {
                         prefs.setNpuAmount(amount)
-                        if (!dragging) liveParamsListener?.onParamsChanged()
+                        if (!dragging) paramsChanged()
                     }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     dragging = false
-                    liveParamsListener?.onParamsChanged()
+                    paramsChanged()
                 }
             })
         })
         npuSection.addView(npuPresetChipRow(initial.npuPostProcessingPreset) {
             prefs.setNpuPostProcessingPreset(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
     }
 
@@ -1877,7 +1869,7 @@ class SettingsDrawerOverlay(
             initial = initial.cpuPostProcessingEnabled,
         ) {
             prefs.setCpuPostProcessingEnabled(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
         val cpuStrengthValue = TextView(ctx).apply {
             setTextColor(COLOR_PRIMARY)
@@ -1899,19 +1891,19 @@ class SettingsDrawerOverlay(
                     cpuStrengthValue.text = "${(strength * 100f).toInt()}%"
                     if (fromUser) {
                         prefs.setCpuStrength(strength)
-                        if (!dragging) liveParamsListener?.onParamsChanged()
+                        if (!dragging) paramsChanged()
                     }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     dragging = false
-                    liveParamsListener?.onParamsChanged()
+                    paramsChanged()
                 }
             })
         })
         cpuSection.addView(cpuPresetChipRow(initial.cpuPostProcessingPreset) {
             prefs.setCpuPostProcessingPreset(it)
-            liveParamsListener?.onParamsChanged()
+            paramsChanged()
         })
     }
 
@@ -2117,6 +2109,84 @@ class SettingsDrawerOverlay(
         setPadding(0, 0, 0, dp(8))
     }
 
+    private fun paramsChanged() {
+        liveParamsListener?.onParamsChanged()
+        refreshPresetRow()
+    }
+
+    private var presetItems: List<Pair<QuickPreset, TextView>> = emptyList()
+    private var presetCustom: View? = null
+
+    /** One line: the name, then the presets, with the one in use underlined. */
+    private fun presetRow(prefs: LsfgPreferences): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        val name = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        name.addView(TextView(ctx).apply {
+            text = "Preset"
+            setTextColor(COLOR_ON_SURFACE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        })
+        name.addView(TextView(ctx).apply {
+            text = "Custom"
+            setTextColor(COLOR_ON_SURFACE_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        }.also { presetCustom = it })
+        row.addView(name, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        presetItems = QuickPreset.values().map { preset ->
+            val label = TextView(ctx).apply {
+                text = preset.label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 1
+                setPadding(0, dp(5), 0, dp(5))
+            }
+            val item = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                minimumHeight = dp(44)
+                setPadding(dp(8), 0, dp(8), 0)
+                isClickable = true
+                isFocusable = true
+                addView(label)
+                setOnClickListener {
+                    Log.i(TAG, "live: preset=$preset")
+                    prefs.applyPreset(preset)
+                    bypassListener?.onBypassChanged(false)
+                    paramsChanged()
+                    rebuildPanel()
+                }
+            }
+            row.addView(item, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            preset to label
+        }
+        refreshPresetRow()
+        return row
+    }
+
+    private fun refreshPresetRow() {
+        val active = LsfgPreferences(ctx).load().activePreset()
+        presetCustom?.visibility = if (active == null) View.VISIBLE else View.GONE
+        for ((preset, label) in presetItems) {
+            val on = preset == active
+            label.setTextColor(if (on) COLOR_PRIMARY else COLOR_ON_SURFACE_MUTED)
+            label.typeface = if (on) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+            label.background = if (on) android.graphics.drawable.LayerDrawable(
+                arrayOf(android.graphics.drawable.ColorDrawable(COLOR_PRIMARY)),
+            ).apply {
+                setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+                setLayerHeight(0, dp(2))
+            } else null
+            label.setPadding(0, dp(5), 0, dp(5))
+            (label.parent as? View)?.apply {
+                isSelected = on
+                contentDescription = "${preset.label} preset" + if (on) ", in use" else ""
+            }
+        }
+    }
+
     /** A quiet action: just colored text, with room to tap. */
     private fun linkButton(label: String, onClick: (View) -> Unit) = TextView(ctx).apply {
         text = label
@@ -2208,7 +2278,7 @@ class SettingsDrawerOverlay(
                 Log.i(TAG, "live: adaptive target=$fps")
                 NativeBridge.setAdaptiveTarget(fps)
                 // More frames per real one than there is room for: restart with more.
-                if (prefs.load().engineMultiplier() != before) liveParamsListener?.onParamsChanged()
+                if (prefs.load().engineMultiplier() != before) paramsChanged()
             },
         ))
         parent.addView(hint("Makes as many frames as it takes to reach the target. Needs LSFG 4; with 3.1 the Fixed multiplier is used."))
