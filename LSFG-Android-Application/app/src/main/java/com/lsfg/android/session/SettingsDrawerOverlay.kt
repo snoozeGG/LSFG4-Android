@@ -115,6 +115,7 @@ class SettingsDrawerOverlay(
     private var shortcutHint: TextView? = null
     private var solidTouchHint: TextView? = null
     private var lowFpsHint: TextView? = null
+    private var timingHint: TextView? = null
     private var lowFpsSource: () -> Int = { 0 }
     private var findSettings: (() -> Unit)? = null
     private var foundSettings: SettingsFinder.Result? = null
@@ -128,6 +129,7 @@ class SettingsDrawerOverlay(
             SolidTouch.retry(ctx)
             solidTouchHint?.text = SolidTouch.status(ctx)
             refreshLowFpsHint()
+            refreshTimingHint()
             mainHandler.postDelayed(this, 2000)
         }
     }
@@ -214,6 +216,13 @@ class SettingsDrawerOverlay(
         if (!foundUnseen) return
         foundUnseen = false
         findSettingsBox?.let { scrollToSection(it) }
+    }
+
+    private fun refreshTimingHint() {
+        timingHint?.text = ScreenTimingText.describe(
+            runCatching { NativeBridge.getScreenTiming() }.getOrNull(),
+            LsfgPreferences(ctx).steadyTiming(),
+        )
     }
 
     private fun refreshLowFpsHint() {
@@ -733,6 +742,22 @@ class SettingsDrawerOverlay(
 
         // ---- Pacing (separate section — was previously nested inside frame gen) ---------
         val pacingSection = collapsibleSection(panel, "PACING")
+        pacingSection.addView(switchRow(
+            label = "Steadier frame timing (test)",
+            initial = prefs.steadyTiming(),
+        ) {
+            Log.i(TAG, "live: steadyTiming=$it")
+            prefs.setSteadyTiming(it)
+            runCatching { NativeBridge.setSteadyTiming(it) }
+            refreshTimingHint()
+        })
+        pacingSection.addView(hint("Shows each frame at a planned moment, for more even motion. To compare, play the same scene with it off and on."))
+        pacingSection.addView(hint("").also { timingHint = it })
+        refreshTimingHint()
+        pacingSection.addView(linkButton("Measure again") {
+            runCatching { NativeBridge.resetScreenTiming() }
+            refreshTimingHint()
+        })
         buildPacingControls(pacingSection, prefs, initial)
 
         panel.addView(divider())

@@ -552,6 +552,10 @@ class LsfgPreferences(ctx: Context) {
     fun touchModeOn(): Boolean =
         prefs.getBoolean(KEY_TOUCH_MODE, !com.lsfg.android.session.Controllers.connected())
 
+    /** Shows frames at planned display refreshes. Off until tests show that it helps. */
+    fun steadyTiming(): Boolean = prefs.getBoolean(KEY_STEADY_TIMING, false)
+    fun setSteadyTiming(value: Boolean) = prefs.edit().putBoolean(KEY_STEADY_TIMING, value).apply()
+
     /** One short line during a game that runs slowly by itself. */
     fun lowFpsNotice(): Boolean = prefs.getBoolean(KEY_LOW_FPS_NOTICE, true)
     fun setLowFpsNotice(value: Boolean) = prefs.edit().putBoolean(KEY_LOW_FPS_NOTICE, value).apply()
@@ -604,6 +608,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FPS_CORNER = "fps_counter_corner"
         private const val KEY_PER_GAME = "per_game_settings"
         private const val KEY_SHORTCUT_SEEN = "shortcut_seen"
+        private const val KEY_STEADY_TIMING = "steady_timing"
         private const val KEY_LOW_FPS_NOTICE = "low_fps_notice"
         private const val KEY_SOLID_TOUCH = "solid_touch"
         private const val KEY_TOUCH_LIMIT = "touch_limit_to_restore"

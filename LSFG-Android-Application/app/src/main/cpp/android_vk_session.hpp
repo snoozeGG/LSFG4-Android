@@ -92,6 +92,9 @@ struct VulkanSession {
     // lazily in setOutputSurface() once we have the ANativeWindow.
     bool hasSwapchain = false;
 
+    // Reports when frames appeared on screen, and takes a time to show them at.
+    bool hasDisplayTiming = false;
+
     bool initialized() const { return device != VK_NULL_HANDLE; }
 };
 

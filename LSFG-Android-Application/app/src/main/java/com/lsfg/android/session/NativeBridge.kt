@@ -220,6 +220,13 @@ object NativeBridge {
     /** LSFG 4: show generated frames for one refresh only. Applies at once. */
     external fun setCleanMotion(enabled: Boolean)
 
+    /** Shows each frame at a planned display refresh. Needs a phone that reports on-screen times. */
+    external fun setSteadyTiming(enabled: Boolean)
+
+    /** See [ScreenTimingText]. */
+    external fun getScreenTiming(): DoubleArray
+    external fun resetScreenTiming()
+
     /** Adaptive frame generation: output rate to aim for, 0 for the fixed multiplier. Applies at once. */
     external fun setAdaptiveTarget(hz: Int)
 

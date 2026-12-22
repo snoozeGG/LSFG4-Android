@@ -1,3 +1,4 @@
+#include "frame_clock.hpp"
 #include "lsfg_render_loop.hpp"
 #include "common/gpu_priority.hpp"
 #include "android_vk_session.hpp"
@@ -297,6 +298,22 @@ struct State {
     std::atomic<int> adaptiveHz{0};
     double adaptiveNextNs = 0.0;     // next tick, counted from the previous real frame
     int64_t lastFrameTimestampNs = 0; // capture time of the previous real frame
+
+    // Steadier frame timing. The worker thread owns these, apart from the two atomics and the
+    // measurements, which timingMu covers.
+    std::atomic<bool> steadyTiming{false};
+    std::atomic<bool> steadyInUse{false};
+    FrameClock clock;
+    struct Presented { uint32_t id; int64_t postNs, contentNs, captureNs, showNs; bool real, steady; };
+    std::array<Presented, 64> presented{};
+    uint32_t presentId = 0;
+    Presented next{};              // describes the frame about to be posted; contentNs 0: unknown
+    int64_t refreshNs = 0;         // as the display reports it
+    std::mutex timingMu;
+    ScreenTiming onScreen[2];      // measured with steadier timing off and on
+    int timingMode = -1;           // which of them the last frame went to
+    int timingSkip = 0;            // frames to leave out after a change
+    bool timingWorks = false;      // the phone has reported at least one frame
 };
 
 State g{};
@@ -881,6 +898,46 @@ bool createSwapchain() {
     return true;
 }
 
+int64_t steadyNowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        State::Clock::now().time_since_epoch()).count();
+}
+
+// Collects when earlier frames appeared on screen. Called with g.mu held, after a present.
+void collectScreenTimes() {
+    const auto query = g.vk.fn.vkGetPastPresentationTimingGOOGLE;
+    if (query == nullptr) return;
+    if (g.presentId % 120 == 1 && g.vk.fn.vkGetRefreshCycleDurationGOOGLE != nullptr) {
+        VkRefreshCycleDurationGOOGLE d{};
+        if (g.vk.fn.vkGetRefreshCycleDurationGOOGLE(g.vk.device, g.swap.swapchain, &d) == VK_SUCCESS)
+            g.refreshNs = static_cast<int64_t>(d.refreshDuration);
+    }
+    std::array<VkPastPresentationTimingGOOGLE, 16> times{};
+    uint32_t n = times.size();
+    const VkResult r = query(g.vk.device, g.swap.swapchain, &n, times.data());
+    if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || g.refreshNs <= 0) return;
+    for (uint32_t i = 0; i < n; ++i) {
+        const State::Presented &p = g.presented[times[i].presentID % g.presented.size()];
+        const auto actual = static_cast<int64_t>(times[i].actualPresentTime);
+        if (p.id != times[i].presentID || actual <= p.postNs) continue;
+        g.clock.onShown(p.postNs, actual, p.showNs, g.refreshNs);
+        std::lock_guard<std::mutex> lock(g.timingMu);
+        g.timingWorks = true;
+        const int mode = p.steady ? 1 : 0;
+        if (p.contentNs == 0) { // a frame without a place in the game's time, such as while paused
+            for (auto &t : g.onScreen) t.restart();
+        } else if (mode != g.timingMode) {
+            g.timingMode = mode;
+            g.timingSkip = 120;
+            g.onScreen[mode].restart();
+        } else if (g.timingSkip > 0) {
+            --g.timingSkip;
+        } else {
+            g.onScreen[mode].add(p.contentNs, p.captureNs, p.real, actual, g.refreshNs);
+        }
+    }
+}
+
 // Blit `src` AHB-backed VkImage to the next swapchain image and present.
 // Returns true on success. On VK_ERROR_OUT_OF_DATE_KHR or _SUBOPTIMAL_KHR the
 // swapchain is marked dirty; the caller's next blit will recreate it.
@@ -1053,8 +1110,27 @@ bool blitOutputToSwapchain(const AhbImage &src) {
         }
     }
 
+    VkPresentTimeGOOGLE when{};
+    const VkPresentTimesInfoGOOGLE whenInfo{
+        .sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE,
+        .swapchainCount = 1,
+        .pTimes = &when,
+    };
+    if (g.vk.hasDisplayTiming) {
+        if (++g.presentId == 0) ++g.presentId;
+        g.next.id = g.presentId;
+        g.next.postNs = steadyNowNs();
+        g.presented[g.presentId % g.presented.size()] = g.next;
+        when.presentID = g.presentId;
+        // Half a refresh early, so that rounding can't move it to the one after.
+        when.desiredPresentTime = g.next.showNs > 0
+            ? static_cast<uint64_t>(g.next.showNs - g.clock.periodNs() / 2) : 0;
+        g.clock.onPosted(g.next.postNs, g.next.showNs);
+    }
+    g.next = {};
     const VkPresentInfoKHR pi{
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .pNext = g.vk.hasDisplayTiming ? &whenInfo : nullptr,
         .waitSemaphoreCount = 1,
         .pWaitSemaphores = &renderSem,
         .swapchainCount = 1,
@@ -1071,6 +1147,7 @@ bool blitOutputToSwapchain(const AhbImage &src) {
     } else {
         recordOverlayPost();
     }
+    if (g.vk.hasDisplayTiming) collectScreenTimes();
     return true;
 }
 
@@ -2270,7 +2347,75 @@ void workerThread() {
             havePrevCaptureTimestamp = pendingFrame.captureTimestampNs > 0;
 
             size_t generatedShown = g.outputs.size();
-            if (adaptive && !suppressGeneratedFrames) {
+
+            // Every frame to show, with the moment in the game its picture belongs to.
+            struct Shown { const AhbImage *image; int64_t contentNs; bool real; };
+            std::vector<Shown> plan;
+            const int64_t captureNs = pendingFrame.captureTimestampNs;
+            if (g.vk.hasDisplayTiming && captureNs > 0 && !suppressGeneratedFrames) {
+                const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
+                int64_t span = frameGapNs;
+                if (span <= 0 || (source > 0 && span > source * 8 / 5)) span = source;
+                if (adaptive) {
+                    for (size_t i = 0; i < adaptivePositions.size(); ++i)
+                        plan.push_back({&g.outputs[i], captureNs - span
+                            + static_cast<int64_t>(adaptivePositions[i] * static_cast<double>(span)), false});
+                    if (adaptiveReal) plan.push_back({&g.inSlot[newSlot], captureNs, true});
+                } else if (span > 0) {
+                    const auto n = static_cast<int64_t>(g.outputs.size());
+                    int64_t step = span / (n + 1);
+                    if (generatedHold().count() > 0 && g.refreshNs > 0) step = std::min(step, g.refreshNs);
+                    for (int64_t i = 0; i < n; ++i)
+                        plan.push_back({&g.outputs[i], captureNs - step * (n - i), false});
+                    plan.push_back({&g.inSlot[newSlot], captureNs, true});
+                }
+            }
+            if (!plan.empty())
+                g.clock.onFrame(captureNs, steadyNowNs() - plan.front().contentNs);
+            const auto describe = [&](size_t i, int64_t showNs, bool steady) {
+                if (i >= plan.size()) { g.next = {}; return; }
+                g.next = {0, 0, plan[i].contentNs, captureNs, showNs, plan[i].real, steady};
+            };
+            // The Smooth preset and an output limit do their own spacing.
+            const bool steady = g.steadyTiming.load(std::memory_order_relaxed) && !plan.empty()
+                && g.targetFpsCapHz.load(std::memory_order_relaxed) == 0
+                && g.queueDepth.load(std::memory_order_relaxed) <= kLowDelayQueueDepth
+                && g.clock.ready();
+            g.steadyInUse.store(steady, std::memory_order_relaxed);
+            // Adaptive ended on a generated frame. The picture may have stopped changing: when
+            // nothing new comes in time, show the real one.
+            const auto settleOnReal = [&] {
+                const auto tick = std::chrono::nanoseconds(1'000'000'000LL / std::max(1, adaptiveHz));
+                const auto settle = std::max(tick, std::chrono::nanoseconds(
+                    g.sourceIntervalNs.load(std::memory_order_relaxed))) * 2;
+                bool more;
+                {
+                    std::unique_lock<std::mutex> lock(g.mu);
+                    more = g.pendingCv.wait_until(lock, State::Clock::now() + settle,
+                        []{ return g.stopRequested || !g.pending.empty(); });
+                }
+                if (!more) { g.next = {}; timedBlit(g.inSlot[newSlot]); }
+            };
+            if (steady) {
+                generatedShown = 0;
+                for (size_t i = 0; i < plan.size(); ++i) {
+                    const int64_t show = g.clock.showAt(plan[i].contentNs, steadyNowNs(), plan[i].real);
+                    if (show == 0) continue;
+                    // The display holds the frame until its moment, so it only has to be there in
+                    // time. Post at most a refresh early, or at once when a new capture is in.
+                    const int64_t post = show - static_cast<int64_t>(g.clock.leadNs()) - g.clock.periodNs();
+                    if (post > steadyNowNs()) {
+                        std::unique_lock<std::mutex> lock(g.mu);
+                        g.pendingCv.wait_until(lock,
+                            State::Clock::time_point(std::chrono::nanoseconds(post)),
+                            []{ return g.stopRequested || !g.pending.empty(); });
+                    }
+                    describe(i, show, true);
+                    timedBlit(*plan[i].image);
+                    if (!plan[i].real) ++generatedShown;
+                }
+                if (adaptive && !adaptiveReal) settleOnReal();
+            } else if (adaptive && !suppressGeneratedFrames) {
                 // One frame per display tick: the generated ones in order, then the real one if a
                 // tick lands on it. LSFG 4 made exactly these.
                 std::vector<const AhbImage *> shown;
@@ -2279,6 +2424,7 @@ void workerThread() {
                 if (adaptiveReal) shown.push_back(&g.inSlot[newSlot]);
                 const auto tick = std::chrono::nanoseconds(1'000'000'000LL / adaptiveHz);
                 for (size_t i = 0; i < shown.size(); ++i) {
+                    describe(i, 0, false);
                     timedBlit(*shown[i]);
                     if (i + 1 == shown.size()) break;
                     // Stop waiting when a new capture is in: it brings newer moments to show.
@@ -2286,19 +2432,7 @@ void workerThread() {
                     g.pendingCv.wait_until(lock, State::Clock::now() + tick,
                         []{ return g.stopRequested || !g.pending.empty(); });
                 }
-                if (!adaptiveReal) {
-                    // The picture may have stopped changing. Don't leave a generated frame up:
-                    // when nothing new comes in time, show the real one.
-                    const auto settle = std::max(tick, std::chrono::nanoseconds(
-                        g.sourceIntervalNs.load(std::memory_order_relaxed))) * 2;
-                    bool more;
-                    {
-                        std::unique_lock<std::mutex> lock(g.mu);
-                        more = g.pendingCv.wait_until(lock, State::Clock::now() + settle,
-                            []{ return g.stopRequested || !g.pending.empty(); });
-                    }
-                    if (!more) timedBlit(g.inSlot[newSlot]);
-                }
+                if (!adaptiveReal) settleOnReal();
             } else if (suppressGeneratedFrames) {
                 // Very large inter-frame changes make LSFG's occlusion/flow mask
                 // unreliable, most visibly on third-person characters during
@@ -2327,8 +2461,9 @@ void workerThread() {
                     const auto left = captureInterval - (State::Clock::now() - frameWorkStartedAt);
                     gap = std::max(left, State::Clock::duration::zero()) / slotCount;
                 }
-                for (auto &o : g.outputs) {
-                    timedBlit(o);
+                for (size_t i = 0; i < g.outputs.size(); ++i) {
+                    describe(i, 0, false);
+                    timedBlit(g.outputs[i]);
                     const auto posted = State::Clock::now();
                     if (lowDelay) {
                         std::unique_lock<std::mutex> lock(g.mu);
@@ -2339,6 +2474,7 @@ void workerThread() {
                     }
                 }
                 // End on the real frame, so fast motion is re-anchored to what the game drew.
+                describe(g.outputs.size(), 0, false);
                 timedBlit(g.inSlot[newSlot]);
             } else {
                 for (auto &o : g.outputs) timedBlit(o);
@@ -2504,6 +2640,12 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     g.sourceIntervalNs.store(0, std::memory_order_relaxed);
     g.adaptiveNextNs = 0.0;
     g.lastFrameTimestampNs = 0;
+    g.clock.reset();
+    g.presented = {};
+    g.next = {};
+    g.refreshNs = 0;
+    g.steadyInUse.store(false, std::memory_order_relaxed);
+    resetScreenTiming();
     g.postRingHead.store(0, std::memory_order_relaxed);
     for (auto &slot : g.postRingTimestamps) {
         slot.store(0, std::memory_order_relaxed);
@@ -2915,6 +3057,29 @@ uint32_t getRecentPostIntervalsNs(int64_t *outIntervalsNs, uint32_t cap) {
 
 void setBypass(bool bypass) {
     g.bypass.store(bypass, std::memory_order_relaxed);
+}
+
+void setSteadyTiming(bool enabled) { g.steadyTiming.store(enabled, std::memory_order_relaxed); }
+
+void resetScreenTiming() {
+    std::lock_guard<std::mutex> lock(g.timingMu);
+    for (auto &t : g.onScreen) t.reset();
+    g.timingMode = -1;
+}
+
+std::array<double, 10> getScreenTiming() {
+    std::array<double, 10> out{};
+    std::lock_guard<std::mutex> lock(g.timingMu);
+    out[0] = g.timingWorks ? 1 : 0;
+    out[1] = g.steadyInUse.load(std::memory_order_relaxed) ? 1 : 0;
+    for (int i = 0; i < 2; ++i) {
+        const ScreenTiming &t = g.onScreen[i];
+        out[2 + i * 4] = static_cast<double>(t.frames());
+        out[3 + i * 4] = t.longWaitMs();
+        out[4 + i * 4] = t.unevenPercent();
+        out[5 + i * 4] = t.delayMs();
+    }
+    return out;
 }
 
 void setCleanMotion(bool enabled) { g.cleanMotion.store(enabled, std::memory_order_relaxed); }

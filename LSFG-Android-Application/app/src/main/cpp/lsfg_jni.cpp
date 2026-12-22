@@ -285,6 +285,21 @@ Java_com_lsfg_android_session_NativeBridge_setCleanMotion(JNIEnv *, jobject, jbo
     lsfg_android::setCleanMotion(enabled == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_lsfg_android_session_NativeBridge_setSteadyTiming(JNIEnv *, jobject, jboolean enabled) {
+    lsfg_android::setSteadyTiming(enabled == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_lsfg_android_session_NativeBridge_resetScreenTiming(JNIEnv *, jobject) {
+    lsfg_android::resetScreenTiming();
+}
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_lsfg_android_session_NativeBridge_getScreenTiming(JNIEnv *env, jobject) {
+    const auto t = lsfg_android::getScreenTiming();
+    jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(t.size()));
+    if (out != nullptr) env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(t.size()), t.data());
+    return out;
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_lsfg_android_session_NativeBridge_setAdaptiveTarget(JNIEnv *, jobject, jint hz) {
     lsfg_android::setAdaptiveTarget(static_cast<int>(hz));
 }

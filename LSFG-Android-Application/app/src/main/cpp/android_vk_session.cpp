@@ -47,6 +47,7 @@ constexpr const char *kOptionalDeviceExt[] = {
     VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
     VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
     VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+    VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME,
 };
 
 // Optional instance extensions for the WSI path. Both are required to present
@@ -265,6 +266,8 @@ int create_session(VulkanSession &out) {
                 out.hasQueueFamilyForeign = true;
             } else if (std::strcmp(opt, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
                 hasSwapchainDevExt = true;
+            } else if (std::strcmp(opt, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) == 0) {
+                out.hasDisplayTiming = true;
             }
         } else {
             // Robustness2 has a dedicated INFO message below explaining the
@@ -569,6 +572,7 @@ void destroy_session(VulkanSession &s) {
     s.hasRobustness2 = false;
     s.hasQueueFamilyForeign = false;
     s.hasSwapchain = false;
+    s.hasDisplayTiming = false;
     s.ringNext = 0;
     s.ringCommandBuffers.fill(VK_NULL_HANDLE);
     s.ringFences.fill(VK_NULL_HANDLE);

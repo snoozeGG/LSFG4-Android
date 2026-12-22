@@ -16,6 +16,7 @@
 //   getGeneratedFrameCount() — atomic counter incremented per generated
 //   frame (multiplier-many per pushFrame). Drives the overlay's "total fps".
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -142,6 +143,14 @@ void setBypass(bool bypass);
 // Toggle suppression of generated frames for high-delta frame pairs.
 void setAntiArtifacts(bool enabled);
 void setCleanMotion(bool enabled);
+
+// Lets the display show each frame at a planned refresh, for even motion.
+void setSteadyTiming(bool enabled);
+
+// What appeared on screen, as the phone reports it: [reported, steadier timing in use], then with
+// it off and on: [frames, longest usual wait in ms, uneven frames in %, ms from capture to screen].
+std::array<double, 10> getScreenTiming();
+void resetScreenTiming();
 // Adaptive frame generation: aim for this output rate (0 = off, use the fixed multiplier).
 void setAdaptiveTarget(int hz);
 
