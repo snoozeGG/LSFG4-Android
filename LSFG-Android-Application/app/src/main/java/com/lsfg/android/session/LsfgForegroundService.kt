@@ -51,6 +51,8 @@ class LsfgForegroundService : Service() {
     private var capture: CaptureEngine? = null
     private var shizukuCapture: ShizukuCaptureEngine? = null
     private var rootCapture: RootCaptureEngine? = null
+    /** Shizuku next to MediaProjection: controller shortcut and solid touch mode, no capture. */
+    private var shizukuHelper: ShizukuCaptureEngine? = null
     private var overlay: OverlayManager? = null
     private var drawer: SettingsDrawerOverlay? = null
     private var targetPkgPending: String? = null
@@ -206,6 +208,9 @@ class LsfgForegroundService : Service() {
         shizukuCapture = null
         rootCapture?.stop()
         rootCapture = null
+        SolidTouch.connector = null
+        shizukuHelper?.stop()
+        shizukuHelper = null
         runCatching { NativeBridge.setShizukuTimingEnabled(false) }
             .onFailure { LsfgLog.w(TAG, "setShizukuTimingEnabled(false) failed during teardown", it) }
         if (lsfgContextActive) {
@@ -328,6 +333,12 @@ class LsfgForegroundService : Service() {
             }
         } else null
         rootCapture = rootCap
+        if (captureSource == CaptureSource.MEDIA_PROJECTION) {
+            val helper = ShizukuCaptureEngine(this)
+            shizukuHelper = helper
+            helper.connectOnly()
+            SolidTouch.connector = { helper.connectOnly() }
+        }
         cap?.setFpsListener { captured, posted -> ov.updateFps(captured, posted) }
         cap?.setFrameGraphListener { realFps, genFps ->
             ov.pushFrameGraphSample(realFps, genFps)

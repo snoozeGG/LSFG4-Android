@@ -113,11 +113,13 @@ class SettingsDrawerOverlay(
     private var iconHidden = false
     private var shortcutSeen = false
     private var shortcutHint: TextView? = null
+    private var solidTouchHint: TextView? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fadeIcon = Runnable { animateIconAlpha(iconRestAlpha * IDLE_ALPHA_FACTOR) }
     private val iconCheck = object : Runnable {
         override fun run() {
             updateIconHidden()
+            solidTouchHint?.text = SolidTouch.status(ctx)
             mainHandler.postDelayed(this, 2000)
         }
     }
@@ -574,11 +576,20 @@ class SettingsDrawerOverlay(
             })
         }
         frameGenSection.addView(switchRow(
-            label = "Touch mode (adds ghosting)",
+            label = "Touch mode",
             initial = initial.touchMode,
         ) {
             prefs.setTouchMode(it)
+            refreshSolidTouchHint()
         })
+        frameGenSection.addView(switchRow(
+            label = "No ghosting in touch mode",
+            initial = prefs.solidTouch(),
+        ) {
+            prefs.setSolidTouch(it)
+            refreshSolidTouchHint()
+        })
+        frameGenSection.addView(hint(SolidTouch.status(ctx)).also { solidTouchHint = it })
         frameGenSection.addView(switchRow(
             label = "FPS counter",
             initial = initialFpsCounter,
@@ -930,13 +941,19 @@ class SettingsDrawerOverlay(
         val c = ControllerShortcut
         return when {
             !c.watching && LsfgAccessibilityService.instance == null ->
-                "The shortcut needs Shizuku or root capture. Until then the icon stays visible."
+                "The shortcut needs Shizuku (running and allowed) or root capture. Until then the icon stays visible."
             c.watching && c.controllers == 0 && c.error.isNotEmpty() -> "Can't read the controller: ${c.error}"
             !shortcutReady() -> "No controller found. Connect one to use the shortcut."
             c.l3 || c.r3 -> "Pressed: " + listOfNotNull("L3".takeIf { c.l3 }, "R3".takeIf { c.r3 }).joinToString(" + ")
             !shortcutSeen -> "Try it now: press both sticks in (L3 + R3) and hold. The icon can hide once that has worked."
             else -> "Hold L3 + R3 (press both sticks in) to open or close this menu."
         }
+    }
+
+    /** The change happens in another process; look again once it had time to. */
+    private fun refreshSolidTouchHint() {
+        solidTouchHint?.text = SolidTouch.status(ctx)
+        mainHandler.postDelayed({ solidTouchHint?.text = SolidTouch.status(ctx) }, 700)
     }
 
     fun onShortcutChanged() {

@@ -1,5 +1,6 @@
 package com.lsfg.android.session
 
+import android.os.IBinder
 import com.lsfg.android.shizuku.IControllerCallback
 import com.lsfg.android.shizuku.IShizukuCaptureService
 import com.lsfg.android.shizuku.IShizukuFrameCallback
@@ -7,6 +8,12 @@ import com.lsfg.android.shizuku.IShizukuFrameCallback
 class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
 
     private var worker: PrivilegedCaptureWorker? = null
+
+    private val touchLimit = TouchLimit()
+
+    override fun liftTouchLimit(client: IBinder?, knownOriginal: String?): String? = touchLimit.lift(client, knownOriginal)
+
+    override fun restoreTouchLimit(original: String): Boolean = touchLimit.restoreTo(original)
 
     private var sticks: StickWatcher? = null
 
@@ -39,6 +46,7 @@ class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
     }
 
     override fun destroy() {
+        runCatching { touchLimit.restore() }
         stopCapture()
         sticks?.finish()
         System.exit(0)

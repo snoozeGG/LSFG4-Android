@@ -540,12 +540,22 @@ class LsfgPreferences(ctx: Context) {
     fun touchModeOn(): Boolean =
         prefs.getBoolean(KEY_TOUCH_MODE, !com.lsfg.android.session.Controllers.connected())
 
+    /** Touch mode without ghosting, through Shizuku or root. */
+    fun solidTouch(): Boolean = prefs.getBoolean(KEY_SOLID_TOUCH, false)
+    fun setSolidTouch(value: Boolean) = prefs.edit().putBoolean(KEY_SOLID_TOUCH, value).commit()
+
+    /** The system's touch limit from before a session, until it is put back; "" when it wasn't set. */
+    fun touchLimitToRestore(): String? = prefs.getString(KEY_TOUCH_LIMIT, null)
+    fun setTouchLimitToRestore(value: String?) {
+        prefs.edit().apply { if (value == null) remove(KEY_TOUCH_LIMIT) else putString(KEY_TOUCH_LIMIT, value) }.commit()
+    }
+
     fun setTouchMode(value: Boolean) = prefs.edit().putBoolean(KEY_TOUCH_MODE, value).apply()
 
     /** Calls [onChange] on the main thread. Keep the result; pass it to [stopWatchingTouchMode]. */
     fun watchTouchMode(onChange: (Boolean) -> Unit): android.content.SharedPreferences.OnSharedPreferenceChangeListener {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == KEY_TOUCH_MODE) onChange(touchModeOn())
+            if (key == KEY_TOUCH_MODE || key == KEY_SOLID_TOUCH) onChange(touchModeOn())
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         return listener
@@ -578,6 +588,8 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FPS_CORNER = "fps_counter_corner"
         private const val KEY_PER_GAME = "per_game_settings"
         private const val KEY_SHORTCUT_SEEN = "shortcut_seen"
+        private const val KEY_SOLID_TOUCH = "solid_touch"
+        private const val KEY_TOUCH_LIMIT = "touch_limit_to_restore"
         private const val KEY_DLL_URI = "dll_uri"
         private const val KEY_DLL_NAME = "dll_name"
         private const val KEY_SHADERS_READY = "shaders_ready"
@@ -639,6 +651,6 @@ class LsfgPreferences(ctx: Context) {
             "clean_motion", "adaptive", "adaptive_target_fps",
         )
         /** The DLL belongs to the user's install and the rest depends on it. */
-        private val NOT_EXPORTED = setOf("shortcut_seen", "dll_uri", "dll_name", "shaders_ready", "legal_accepted")
+        private val NOT_EXPORTED = setOf("touch_limit_to_restore", "solid_touch", "shortcut_seen", "dll_uri", "dll_name", "shaders_ready", "legal_accepted")
     }
 }

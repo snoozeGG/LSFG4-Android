@@ -57,6 +57,7 @@ import kotlin.math.roundToInt
 class OverlayManager(private val ctx: Context) {
 
     private var root: FrameLayout? = null
+    private var touchLimitObserver: android.database.ContentObserver? = null
     private var touchModeWatcher: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var controllerWatcher: InputManager.InputDeviceListener? = null
     private var textureView: TextureView? = null
@@ -387,6 +388,7 @@ class OverlayManager(private val ctx: Context) {
 
         wm.addView(layout, params)
         val applyTouchMode = { on: Boolean ->
+            SolidTouch.update(ctx)
             val lp = layout.layoutParams as? WindowManager.LayoutParams
             val alpha = overlayAlpha(useTrusted, on)
             if (lp != null && root === layout && layout.isAttachedToWindow && lp.alpha != alpha) {
@@ -411,6 +413,14 @@ class OverlayManager(private val ctx: Context) {
             override fun onInputDeviceRemoved(deviceId: Int) = recheck()
             override fun onInputDeviceChanged(deviceId: Int) = recheck()
         }.also { inputManager()?.registerInputDeviceListener(it, Handler(Looper.getMainLooper())) }
+        // The limit [SolidTouch] changes decides how solid the overlay may be.
+        touchLimitObserver = object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = recheck()
+        }.also {
+            ctx.contentResolver.registerContentObserver(
+                android.provider.Settings.Global.getUriFor(TouchLimit.KEY), false, it,
+            )
+        }
 
         // Mark the overlay's SurfaceControl with skipScreenshot so SurfaceFlinger
         // excludes it from virtual-display composition (MediaProjection) while still
@@ -586,6 +596,7 @@ class OverlayManager(private val ctx: Context) {
      * Android 12+ drops touches that pass through another app's overlay when it is more opaque
      * than the system limit (0.8), even with an empty touchable region. Only an accessibility
      * overlay is exempt. The cost of staying under the limit is that the game shows through faintly.
+     * [SolidTouch] raises the limit to 1 while it is on.
      */
     private fun overlayAlpha(trusted: Boolean, touchMode: Boolean): Float {
         if (trusted || !touchMode || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 1.0f
@@ -598,6 +609,8 @@ class OverlayManager(private val ctx: Context) {
         val r = root ?: return
         controllerWatcher?.let { inputManager()?.unregisterInputDeviceListener(it) }
         controllerWatcher = null
+        touchLimitObserver?.let { ctx.contentResolver.unregisterContentObserver(it) }
+        touchLimitObserver = null
         touchModeWatcher?.let { LsfgPreferences(ctx).stopWatchingTouchMode(it) }
         touchModeWatcher = null
         fpsWatcher?.let { LsfgPreferences(ctx).stopWatchingTouchMode(it) }

@@ -15,6 +15,12 @@ class RootCaptureService : RootService() {
 
         private var worker: PrivilegedCaptureWorker? = null
 
+        private val touchLimit = TouchLimit()
+
+        override fun liftTouchLimit(client: IBinder?, knownOriginal: String?): String? = touchLimit.lift(client, knownOriginal)
+
+        override fun restoreTouchLimit(original: String): Boolean = touchLimit.restoreTo(original)
+
         private var sticks: StickWatcher? = null
 
         @Synchronized
@@ -45,6 +51,7 @@ class RootCaptureService : RootService() {
             "root uid=${android.os.Process.myUid()} sdk=${android.os.Build.VERSION.SDK_INT}"
 
         override fun destroy() {
+            runCatching { touchLimit.restore() }
             stopCapture()
             sticks?.finish()
             System.exit(0)

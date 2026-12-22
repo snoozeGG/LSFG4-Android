@@ -8,5 +8,8 @@ interface IShizukuCaptureService {
     void stopCapture() = 2;
     String describeBackend() = 3;
     void watchSticks(IControllerCallback callback) = 4;
+    /** Lets taps through a solid overlay until restored or `client` dies. See TouchLimit. */
+    @nullable String liftTouchLimit(IBinder client, @nullable String knownOriginal) = 5;
+    boolean restoreTouchLimit(String original) = 6;
     void destroy() = 16777114;
 }

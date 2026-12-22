@@ -606,6 +606,17 @@ fun OverlayDisplayScreen(nav: NavHostController) {
                     refreshConfigState(prefs)
                 },
             )
+            var solidTouch by remember { mutableStateOf(prefs.solidTouch()) }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) ToggleRow(
+                icon = Icons.Filled.TouchApp,
+                title = stringResource(R.string.param_solid_touch),
+                description = stringResource(R.string.param_solid_touch_desc),
+                checked = solidTouch,
+                onCheckedChange = {
+                    prefs.setSolidTouch(it)
+                    solidTouch = it
+                },
+            )
             if (com.lsfg.android.session.PermissionsHelper.hasAccessibilityService(ctx)) ToggleRow(
                 icon = Icons.Filled.TouchApp,
                 title = stringResource(R.string.param_trusted_overlay),

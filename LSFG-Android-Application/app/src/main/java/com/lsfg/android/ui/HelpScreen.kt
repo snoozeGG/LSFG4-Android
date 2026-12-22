@@ -43,7 +43,7 @@ private val steps = listOf(
 )
 
 private val issues = listOf(
-    "Ghosting" to "Touch mode lets the live game show through the overlay, so moving things look doubled. Use a controller to avoid it.",
+    "Ghosting" to "Touch mode lets the live game show through the overlay, so moving things look doubled. Use a controller, or turn on No ghosting in touch mode (Settings > Overlay and touch), which needs Shizuku or root.",
     "Artifacts in fast motion" to "Quick turns can smear, more so at a low frame rate. Raise Motion detail if your GPU has time to spare.",
     "Total fps lower than real fps" to "The GPU can't keep up. Lower Motion detail, use 2×, or switch to 3.1 Fast.",
     "Tested on one phone" to "So far that's a Galaxy S25. Other phones may not work.",
