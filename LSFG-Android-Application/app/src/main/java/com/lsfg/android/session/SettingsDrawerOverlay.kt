@@ -212,7 +212,8 @@ class SettingsDrawerOverlay(
         panelWidthPx = minOf(dp(340), (screenW * 0.85f).toInt())
         panelHeightPx = minOf(dp(340), (screenH * 0.85f).toInt())
         panelMarginPx = dp(12)
-        drawerEdge = prefs.drawerEdge
+        // The drawer handle's edge is a setting; the icon starts on the right and can be dragged.
+        drawerEdge = if (entryMode == OverlayMode.DRAWER) prefs.drawerEdge else DrawerEdge.RIGHT
         // Initial icon position: stick it to the right edge, vertically centred.
         iconX = screenW - iconSizePx - dp(8)
         iconY = (screenH - iconSizePx) / 2
@@ -659,10 +660,15 @@ class SettingsDrawerOverlay(
             prefs.setFrameGraphEnabled(it)
             frameGraphListener?.onFrameGraphChanged(it)
         })
-        hudSection.addView(miniHeader("Drawer handle"))
-        hudSection.addView(drawerEdgeChipRow(initial.drawerEdge) {
-            prefs.setDrawerEdge(it)
-        })
+        // Only the drawer style has a handle; the floating icon is moved by dragging it.
+        if (entryMode == OverlayMode.DRAWER) {
+            hudSection.addView(miniHeader("Drawer handle"))
+            hudSection.addView(drawerEdgeChipRow(initial.drawerEdge) {
+                prefs.setDrawerEdge(it)
+                drawerEdge = it
+                relayoutForCurrentDisplay()
+            })
+        }
 
         panel.addView(sectionSpacer(20))
 
@@ -976,11 +982,9 @@ class SettingsDrawerOverlay(
         panelWidthPx = minOf(dp(340), (screenW * 0.85f).toInt())
         panelHeightPx = minOf(dp(340), (screenH * 0.85f).toInt())
 
-        // ICON_BUTTON: clamp the icon back inside the new screen bounds so it
-        // stays visible after a rotation that shrank the relevant axis.
+        // ICON_BUTTON: back against its edge, inside the new screen bounds.
         if (entryMode == OverlayMode.ICON_BUTTON && sizeChanged) {
-            iconX = iconX.coerceIn(0, (screenW - iconSizePx).coerceAtLeast(0))
-            iconY = iconY.coerceIn(0, (screenH - iconSizePx).coerceAtLeast(0))
+            snapIconToEdge()
         }
 
         // Rebuild panel layout params (size + gravity) on the new orientation.
@@ -991,6 +995,7 @@ class SettingsDrawerOverlay(
         // Same for the drawer handle pill — its preferred size depends on
         // whether the active edge is vertical or horizontal.
         handleView?.layoutParams = handleLayoutParams()
+        handleView?.invalidate()
 
         // Reset the WindowManager params to match the current state (collapsed
         // vs expanded, icon vs drawer).
@@ -2016,6 +2021,7 @@ class SettingsDrawerOverlay(
 
     private fun buildIconControls(parent: LinearLayout, prefs: LsfgPreferences, initial: com.lsfg.android.prefs.LsfgConfig) {
         parent.addView(miniHeader("Floating icon"))
+        parent.addView(hint("Drag it to any edge of the screen. The menu opens from that side."))
         val opacity = valueChip("${(initial.iconOpacity * 100).toInt()}%")
         parent.addView(sliderRow("Opacity", opacity))
         val opacitySteps = (15..100 step 5).toList()
@@ -2039,6 +2045,7 @@ class SettingsDrawerOverlay(
             onDone = {
                 prefs.setIconSizeDp(sizes[it])
                 iconSizePx = dp(sizes[it])
+                snapIconToEdge()
                 iconButton?.layoutParams = iconButtonLayoutParams()
             },
         ))
@@ -2448,10 +2455,27 @@ class SettingsDrawerOverlay(
     private fun iconButtonLayoutParams(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(iconSizePx, iconSizePx, Gravity.TOP or Gravity.START)
 
+    /** Puts the icon against [drawerEdge], keeping its place along that edge. */
+    private fun snapIconToEdge() {
+        val maxX = (screenW - iconSizePx).coerceAtLeast(0)
+        val maxY = (screenH - iconSizePx).coerceAtLeast(0)
+        val gap = dp(8)
+        iconX = when (drawerEdge) {
+            DrawerEdge.LEFT -> gap
+            DrawerEdge.RIGHT -> maxX - gap
+            else -> iconX
+        }.coerceIn(0, maxX)
+        iconY = when (drawerEdge) {
+            DrawerEdge.TOP -> gap
+            DrawerEdge.BOTTOM -> maxY - gap
+            else -> iconY
+        }.coerceIn(0, maxY)
+    }
+
     /**
      * Touch-handling for the floating icon: drag to reposition (the WindowManager
      * lp.x/lp.y get updated live), tap (no significant movement) to open the panel.
-     * After release we snap horizontally to whichever screen edge the icon is closer
+     * After release we snap to whichever of the four screen edges the icon is closest
      * to so it doesn't end up floating mid-screen, and we update [drawerEdge] so the
      * panel slides in from that same side.
      */
@@ -2500,24 +2524,16 @@ class SettingsDrawerOverlay(
                             Choreographer.getInstance().removeFrameCallback(iconDragFrameCallback)
                             iconDragFramePending = false
                         }
-                        // Snap to nearest horizontal edge and infer the slide-in side
-                        // for the panel from the icon's current position.
+                        // Snap to the nearest of the four edges; the panel slides in from there.
                         val centerX = iconX + iconSizePx / 2
                         val centerY = iconY + iconSizePx / 2
-                        val nearLeft = centerX < screenW / 2
-                        iconX = if (nearLeft) dp(8) else (screenW - iconSizePx - dp(8)).coerceAtLeast(0)
-                        iconY = iconY.coerceIn(0, (screenH - iconSizePx).coerceAtLeast(0))
-                        // Pick the closer edge (left/right vs top/bottom) for panel slide direction.
-                        val distLeft = centerX
-                        val distRight = screenW - centerX
-                        val distTop = centerY
-                        val distBottom = screenH - centerY
                         drawerEdge = listOf(
-                            DrawerEdge.LEFT to distLeft,
-                            DrawerEdge.RIGHT to distRight,
-                            DrawerEdge.TOP to distTop,
-                            DrawerEdge.BOTTOM to distBottom,
+                            DrawerEdge.LEFT to centerX,
+                            DrawerEdge.RIGHT to screenW - centerX,
+                            DrawerEdge.TOP to centerY,
+                            DrawerEdge.BOTTOM to screenH - centerY,
                         ).minByOrNull { it.second }?.first ?: DrawerEdge.RIGHT
+                        snapIconToEdge()
                         // Re-build the panel layout params so the panel slides in from
                         // the new edge on next open.
                         panelContainer?.let { pv ->

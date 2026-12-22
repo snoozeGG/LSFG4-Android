@@ -662,7 +662,8 @@ fun OverlayDisplayScreen(nav: NavHostController) {
         }
 
         // ---- Overlay handle ---------------------------------------------------------
-        LsfgCard {
+        // Only the drawer style has a handle; the floating icon is moved by dragging it.
+        if (state.overlayMode == OverlayMode.DRAWER) LsfgCard {
             SectionHeader(eyebrow = stringResource(R.string.section_overlay_handle), title = null)
             Spacer(Modifier.height(4.dp))
             DrawerEdgeSelector(
