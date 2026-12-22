@@ -16,7 +16,7 @@ android {
         minSdk = 29
         targetSdk = 35
         // Goes up with every build, or Android refuses the update.
-        versionCode = 21
+        versionCode = 22
         // version and devNumber change when a release goes up on GitHub. Until then only buildFix does;
         // 0 leaves it out of the name, for the build that is published.
         versionName = "0.1.3"
@@ -121,7 +121,7 @@ android {
             // Installs next to the original app instead of replacing it.
             applicationIdSuffix = ".lsfg4"
             val devNumber = 13
-            val buildFix = 6
+            val buildFix = 7
             versionNameSuffix = "-dev$devNumber" + (if (buildFix > 0) " build fix $buildFix" else "") + if (project.hasProperty("withAccessibility")) "-full" else ""
         }
     }

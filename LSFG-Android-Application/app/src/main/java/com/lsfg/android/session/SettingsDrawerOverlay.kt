@@ -355,6 +355,7 @@ class SettingsDrawerOverlay(
     // --- panel ---------------------------------------------------------------------------
 
     private fun buildPanel(): View {
+        openSections.clear()
         val prefs = LsfgPreferences(ctx)
         val initial = prefs.load()
 
@@ -1801,6 +1802,24 @@ class SettingsDrawerOverlay(
         })
     }
 
+    /** How to close the open section of each parent; only one is open at a time. */
+    private val openSections = HashMap<LinearLayout, () -> Unit>()
+
+    /** Closing a section above moves the new one up, so bring it back into view if needed. */
+    private fun scrollToSection(section: View) {
+        section.post {
+            var y = 0
+            var v: View = section
+            while (true) {
+                y += v.top
+                v = v.parent as? View ?: return@post
+                if (v is ScrollView) break
+            }
+            val scroll = v as ScrollView
+            if (y < scroll.scrollY || y + section.height > scroll.scrollY + scroll.height) scroll.smoothScrollTo(0, y)
+        }
+    }
+
     private fun collapsibleSection(
         parent: LinearLayout,
         title: String,
@@ -1850,13 +1869,21 @@ class SettingsDrawerOverlay(
             visibility = if (initiallyExpanded) View.VISIBLE else View.GONE
         }
 
+        fun setOpen(open: Boolean) {
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            chevron.animate().rotation(if (open) 180f else 0f).setDuration(180).start()
+        }
+        val close = { setOpen(false) }
+        if (initiallyExpanded) openSections[parent] = close
         header.setOnClickListener {
-            val nowVisible = body.visibility != View.VISIBLE
-            body.visibility = if (nowVisible) View.VISIBLE else View.GONE
-            chevron.animate()
-                .rotation(if (nowVisible) 180f else 0f)
-                .setDuration(180)
-                .start()
+            if (body.visibility == View.VISIBLE) {
+                close()
+                openSections.remove(parent)
+            } else {
+                openSections.put(parent, close)?.invoke()
+                setOpen(true)
+                scrollToSection(wrapper)
+            }
         }
 
         wrapper.addView(header)
