@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.1.3-dev14
+
+**New**
+- **No ghosting in touch mode:** play with touch and a fully solid picture. Needs Shizuku or root, with any capture mode, and is off by default. It lifts an Android safety limit while you play and puts it back afterwards, so end the session before you type passwords or pay.
+- **Find my settings:** tap it in the in-game menu and keep moving. The app tries different settings and suggests what your phone can handle in that game.
+- **Fix doubled HUD text (test, LSFG 4):** keeps still, bright text and lines from doubling while the camera moves. Off by default. It doesn't catch dark, very large or moving text, and has mainly been tested in two games.
+- **Steadier frame timing:** can reduce small stutters at 30 fps with 2×. Off by default. It turns itself off when the screen has no refreshes to spare.
+- **Low fps notice:** one short message when the game itself runs too slowly for frame generation to help.
+- **Last session:** the Play tab shows how your last session went.
+- **Easier bug reports:** Help can fill in a report with your phone, settings and last session. You check it before you send it.
+
+**Better**
+- More even motion when the screen runs at 60 Hz. Some phones drop to 60 Hz when you play with a controller, and the app now follows the real rate.
+- Changing settings no longer freezes the picture for long. In one test the picture stood still for 13 seconds. Now a restart takes about a second and you see the game while you wait. Many changes apply right away.
+- The app no longer makes more frames than your screen can show. For example, a 30 fps game on a 60 Hz screen gets 2×, even if you pick 4×.
+- A shorter in-game menu, with the presets on one line and the current one marked.
+- The detailed FPS counter shows the screen's refresh rate, and its "needs ms" no longer counts time spent waiting for the screen.
+
+**Fixed**
+- GPU priority now says so when your phone doesn't allow it. The Galaxy S25 doesn't.
+
+**Known issues**
+- Short slowdowns when a heavy game already fills the GPU. Setting Motion detail to 0.25 can help.
+- Without a controller, touch mode still adds ghosting unless you turn on No ghosting in touch mode.
+- Fast camera turns can still blur or break up characters, more so at low frame rates.
+- Only tested on a Galaxy S25. Please report problems in the Issues tab.
+
 ## v0.1.3-dev13
 
 **New**

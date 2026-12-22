@@ -9,9 +9,9 @@ Frame generation for Android games, using the LSFG 4 model from **your own copy*
 > [!WARNING]
 > This is an early build. Expect bugs, and please report them in the [Issues tab](../../issues).
 
-![The Play tab, the in-game menu, Settings and Help in v0.1.3-dev13](docs/screens.png)
+![The Play tab, the in-game menu, its other options and Help in v0.1.3-dev14](docs/screens.png)
 
-*v0.1.3-dev13: the Play tab, the in-game menu, Settings and Help.*
+*v0.1.3-dev14: the Play tab, the in-game menu, its other options and Help.*
 
 ## This won't fix a slow game
 
@@ -32,6 +32,9 @@ In Standard capture mode, Android shows its own pop-up about sharing or recordin
 - LSFG 4, 3.1 and 3.1 Fast, with a fixed multiplier
 - Adaptive mode (LSFG 4): pick a target fps and the app makes as many frames as it needs
 - Quality, Balanced and Battery presets, and settings remembered for each game
+- *Find my settings*: tests a few settings while you play and suggests what your phone can handle
+- *No ghosting in touch mode*, with Shizuku or root
+- *Fix doubled HUD text* (LSFG 4), an early test that is off by default
 - An in-game menu: tap the floating icon to open it, or hold the icon to pause
 - With a controller and Shizuku or root capture, hold L3 + R3 to open the menu and hide the icon
 
@@ -108,9 +111,9 @@ For a first try, use LSFG 4, 2× and Medium motion detail, with the game capped 
 
 ## Known issues
 
-- **Ghosting without a controller.** Android only lets taps through an overlay that is partly see-through, so *Touch mode* makes it 80% solid. The live game shows through the rest, and moving things look doubled. Connecting a controller turns Touch mode off, which removes this ghosting. Taps on the game don't work while it's off.
-- **Artifacts in fast motion.** Quick camera turns can still blur or break up characters and double on-screen labels, more so at low frame rates.
-- **It can be too heavy for the GPU.** If total fps drops below real fps, lower Motion detail, use 2×, or switch to 3.1 Fast.
+- **Ghosting without a controller.** Android only lets taps through an overlay that is partly see-through, so *Touch mode* makes it 80% solid. The live game shows through the rest, and moving things look doubled. Connecting a controller turns Touch mode off, which removes this ghosting. Taps on the game don't work while it's off. With Shizuku or root you can turn on *No ghosting in touch mode* instead, which keeps touch and removes the ghosting. It lifts an Android safety limit during the session, so end the session before you type passwords or pay.
+- **Artifacts in fast motion.** Quick camera turns can still blur or break up characters and double on-screen labels, more so at low frame rates. *Fix doubled HUD text* can help with still, bright text.
+- **It can be too heavy for the GPU.** If total fps drops below real fps, set Motion detail to 0.25, use 2×, or switch to 3.1 Fast. Heavy games can still cause short slowdowns.
 - **Added delay.** The app works on a screen capture, so controls feel slower than without it.
 - **Shizuku and banking apps.** Shizuku is optional. It needs Developer options and USB debugging, and some banking and e-wallet apps refuse to open while those are on. If yours does, use Standard capture, or turn Developer options off before you open the bank app. That can stop Shizuku, so you may have to start it again.
 - **Few phones tested.** If a phone can't run LSFG 4, the app falls back to LSFG 3.1 and tells you.
