@@ -607,41 +607,8 @@ class SettingsDrawerOverlay(
         })
 
         frameGenSection.addView(sectionSpacer(6))
-        if (lsfg4Available) {
-            frameGenSection.addView(switchRow(
-                label = "Cleaner motion (LSFG 4, Fixed)",
-                initial = initial.cleanMotion,
-            ) {
-                prefs.setCleanMotion(it)
-                NativeBridge.setCleanMotion(it)
-            })
-        }
-        frameGenSection.addView(switchRow(
-            label = "Touch mode",
-            initial = initial.touchMode,
-        ) {
-            prefs.setTouchMode(it)
-            refreshSolidTouchHint()
-        })
-        frameGenSection.addView(switchRow(
-            label = "No ghosting in touch mode",
-            initial = prefs.solidTouch(),
-        ) {
-            prefs.setSolidTouch(it)
-            refreshSolidTouchHint()
-        })
-        frameGenSection.addView(hint(SolidTouch.status(ctx)).also { solidTouchHint = it })
-        frameGenSection.addView(switchRow(
-            label = "FPS counter",
-            initial = initialFpsCounter,
-        ) {
-            prefs.setFpsCounterEnabled(it)
-            fpsCounterListener?.onFpsCounterChanged(it)
-        })
-
-        // Last in the main section: used now and then, not every time.
+        // Belongs to the model and Motion detail above.
         val findBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        findBox.addView(miniHeader("Not sure what to pick?"))
         val found = foundSettings
         if (found is SettingsFinder.Result.Found) {
             findBox.addView(hint(SettingsFinder.text(found)))
@@ -656,22 +623,67 @@ class SettingsDrawerOverlay(
                 rebuildPanel()
             })
         } else {
-            findBox.addView(actionChipRow(listOf("Find my settings")) {
-                foundSettings = null
-                animateTo(0f)
-                findSettings?.invoke()
+            found?.let { findBox.addView(hint(SettingsFinder.text(it))) }
+            // What the test does shows once asked for.
+            val explain = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+            }
+            val link = linkButton(if (found == null) "Find my settings" else "Try again") {
+                it.visibility = View.GONE
+                explain.visibility = View.VISIBLE
+            }
+            explain.addView(hint("Tries a few settings in this game for up to 30 seconds. Keep moving while it runs; the picture can stutter."))
+            explain.addView(actionChipRow(listOf("Start test", "Cancel")) { i ->
+                explain.visibility = View.GONE
+                link.visibility = View.VISIBLE
+                if (i == 0) {
+                    foundSettings = null
+                    animateTo(0f)
+                    findSettings?.invoke()
+                }
             })
-            findBox.addView(hint(
-                found?.let { SettingsFinder.text(it) }
-                    ?: "Tries a few settings in this game for up to 30 seconds. The picture can stutter meanwhile.",
-            ))
+            findBox.addView(link)
+            findBox.addView(explain)
         }
         frameGenSection.addView(findBox)
         findSettingsBox = findBox
 
+        // Only matters with Touch mode on.
+        val solidBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (initial.touchMode) View.VISIBLE else View.GONE
+        }
+        frameGenSection.addView(switchRow(
+            label = "Touch mode",
+            initial = initial.touchMode,
+        ) {
+            prefs.setTouchMode(it)
+            solidBox.visibility = if (it) View.VISIBLE else View.GONE
+            refreshSolidTouchHint()
+        })
+        solidBox.addView(switchRow(
+            label = "No ghosting in touch mode",
+            initial = prefs.solidTouch(),
+        ) {
+            prefs.setSolidTouch(it)
+            refreshSolidTouchHint()
+        })
+        solidBox.addView(hint(SolidTouch.status(ctx)).also { solidTouchHint = it })
+        frameGenSection.addView(solidBox)
+
         panel.addView(divider())
 
         val moreSection = collapsibleSection(panel, "MORE OPTIONS")
+        if (lsfg4Available) {
+            moreSection.addView(switchRow(
+                label = "Cleaner motion (LSFG 4, Fixed)",
+                initial = initial.cleanMotion,
+            ) {
+                prefs.setCleanMotion(it)
+                NativeBridge.setCleanMotion(it)
+            })
+        }
         moreSection.addView(switchRow(
             label = "Remember settings for this game",
             initial = initial.perGameSettings,
@@ -745,6 +757,13 @@ class SettingsDrawerOverlay(
         // ---- HUD & Overlay (FPS, frame graph, drawer edge) -----------------------------
         val hudSection = collapsibleSection(panel, "HUD & ICON")
         hudSection.addView(miniHeader("FPS counter"))
+        hudSection.addView(switchRow(
+            label = "Show FPS counter",
+            initial = initialFpsCounter,
+        ) {
+            prefs.setFpsCounterEnabled(it)
+            fpsCounterListener?.onFpsCounterChanged(it)
+        })
         hudSection.addView(segmentedRow(
             initial = initial.fpsCounterStyle,
             options = listOf(FpsCounterStyle.SIMPLE to "Simple", FpsCounterStyle.DETAILED to "Detailed"),
@@ -2096,6 +2115,19 @@ class SettingsDrawerOverlay(
         setTextColor(COLOR_ON_SURFACE_MUTED)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         setPadding(0, 0, 0, dp(8))
+    }
+
+    /** A quiet action: just colored text, with room to tap. */
+    private fun linkButton(label: String, onClick: (View) -> Unit) = TextView(ctx).apply {
+        text = label
+        setTextColor(COLOR_PRIMARY)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        gravity = Gravity.CENTER_VERTICAL
+        minHeight = dp(44)
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick(it) }
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
     }
 
     private fun valueChip(text: String) = TextView(ctx).apply {
