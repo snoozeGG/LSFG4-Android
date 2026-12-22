@@ -147,9 +147,11 @@ void setCleanMotion(bool enabled);
 // Lets the display show each frame at a planned refresh, for even motion.
 void setSteadyTiming(bool enabled);
 
-// What appeared on screen, as the phone reports it: [reported, steadier timing in use], then with
-// it off and on: [frames, longest usual wait in ms, uneven frames in %, ms from capture to screen].
-std::array<double, 10> getScreenTiming();
+// What appeared on screen, [source, steadier timing in use], then with it off and on:
+// [frames, longest usual wait in ms, uneven frames in %, ms from capture to screen], then
+// [refresh rate in Hz, not needed because frames already fill every refresh].
+// Source: 0 nothing yet, 1 the phone's own reports, 2 estimated from the refresh signal.
+std::array<double, 12> getScreenTiming();
 void resetScreenTiming();
 // Adaptive frame generation: aim for this output rate (0 = off, use the fixed multiplier).
 void setAdaptiveTarget(int hz);

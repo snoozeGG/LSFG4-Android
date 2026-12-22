@@ -1,4 +1,5 @@
 #include "frame_clock.hpp"
+#include "vsync_ticker.hpp"
 #include "lsfg_render_loop.hpp"
 #include "common/gpu_priority.hpp"
 #include "android_vk_session.hpp"
@@ -314,6 +315,10 @@ struct State {
     int timingMode = -1;           // which of them the last frame went to
     int timingSkip = 0;            // frames to leave out after a change
     bool timingWorks = false;      // the phone has reported at least one frame
+    std::atomic<int> timingSource{0};  // 0 nothing yet, 1 the phone's reports, 2 the refresh signal
+    std::atomic<int> refreshHz{0};
+    // Set while frames already fill every refresh, so there is nothing to make more even.
+    std::atomic<bool> steadyNotNeeded{false};
 };
 
 State g{};
@@ -903,6 +908,22 @@ int64_t steadyNowNs() {
         State::Clock::now().time_since_epoch()).count();
 }
 
+// Adds a frame that appeared at `actual` to the measurements. Called with timingMu held.
+void noteOnScreen(const State::Presented &p, int64_t actual) {
+    const int mode = p.steady ? 1 : 0;
+    if (p.contentNs == 0) { // a frame without a place in the game's time, such as while paused
+        for (auto &t : g.onScreen) t.restart();
+    } else if (mode != g.timingMode) {
+        g.timingMode = mode;
+        g.timingSkip = 120;
+        g.onScreen[mode].restart();
+    } else if (g.timingSkip > 0) {
+        --g.timingSkip;
+    } else {
+        g.onScreen[mode].add(p.contentNs, p.captureNs, p.real, actual, g.refreshNs);
+    }
+}
+
 // Collects when earlier frames appeared on screen. Called with g.mu held, after a present.
 void collectScreenTimes() {
     const auto query = g.vk.fn.vkGetPastPresentationTimingGOOGLE;
@@ -915,7 +936,11 @@ void collectScreenTimes() {
     std::array<VkPastPresentationTimingGOOGLE, 16> times{};
     uint32_t n = times.size();
     const VkResult r = query(g.vk.device, g.swap.swapchain, &n, times.data());
-    if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || g.refreshNs <= 0) return;
+    if (g.presentId == 300)
+        LOGI("display timing: refresh=%lld ns rc=%d reports=%u worked=%d",
+             static_cast<long long>(g.refreshNs), (int)r, n, (int)g.timingWorks);
+    // Without reports the refresh signal keeps the clock; the two mustn't mix.
+    if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || g.refreshNs <= 0 || g.clock.ticks()) return;
     for (uint32_t i = 0; i < n; ++i) {
         const State::Presented &p = g.presented[times[i].presentID % g.presented.size()];
         const auto actual = static_cast<int64_t>(times[i].actualPresentTime);
@@ -923,18 +948,8 @@ void collectScreenTimes() {
         g.clock.onShown(p.postNs, actual, p.showNs, g.refreshNs);
         std::lock_guard<std::mutex> lock(g.timingMu);
         g.timingWorks = true;
-        const int mode = p.steady ? 1 : 0;
-        if (p.contentNs == 0) { // a frame without a place in the game's time, such as while paused
-            for (auto &t : g.onScreen) t.restart();
-        } else if (mode != g.timingMode) {
-            g.timingMode = mode;
-            g.timingSkip = 120;
-            g.onScreen[mode].restart();
-        } else if (g.timingSkip > 0) {
-            --g.timingSkip;
-        } else {
-            g.onScreen[mode].add(p.contentNs, p.captureNs, p.real, actual, g.refreshNs);
-        }
+        g.timingSource.store(1, std::memory_order_relaxed);
+        noteOnScreen(p, actual);
     }
 }
 
@@ -1123,11 +1138,9 @@ bool blitOutputToSwapchain(const AhbImage &src) {
         g.presented[g.presentId % g.presented.size()] = g.next;
         when.presentID = g.presentId;
         // Half a refresh early, so that rounding can't move it to the one after.
-        when.desiredPresentTime = g.next.showNs > 0
+        when.desiredPresentTime = g.next.showNs > 0 && !g.clock.ticks()
             ? static_cast<uint64_t>(g.next.showNs - g.clock.periodNs() / 2) : 0;
-        g.clock.onPosted(g.next.postNs, g.next.showNs);
     }
-    g.next = {};
     const VkPresentInfoKHR pi{
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
         .pNext = g.vk.hasDisplayTiming ? &whenInfo : nullptr,
@@ -2224,8 +2237,18 @@ void workerThread() {
             int64_t blitWorkNsThisFrame = 0;
             auto timedBlit = [&blitWorkNsThisFrame, &pendingFrame, &prof](const AhbImage &out) {
                 const auto t0 = State::Clock::now();
+                const State::Presented now = g.next;
                 blitOutputToWindow(out);
+                g.next = {};
                 const auto t1 = State::Clock::now();
+                const int64_t postedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    t1.time_since_epoch()).count();
+                g.clock.onPosted(postedNs, now.showNs);
+                if (g.clock.ticks()) {
+                    const int64_t shown = g.clock.expectShown(postedNs);
+                    std::lock_guard<std::mutex> lock(g.timingMu);
+                    noteOnScreen(now, shown);
+                }
                 blitWorkNsThisFrame += std::chrono::duration_cast<
                     std::chrono::nanoseconds>(t1 - t0).count();
 
@@ -2348,11 +2371,26 @@ void workerThread() {
 
             size_t generatedShown = g.outputs.size();
 
+            // Two seconds without a report: this phone doesn't send them, so go by the display's
+            // refresh signal instead.
+            if (g.timingSource.load(std::memory_order_relaxed) != 1 && g.framesCopied > 60) {
+                VsyncTick tick;
+                if (latestVsyncTick(tick)) {
+                    if (g.timingSource.exchange(2, std::memory_order_relaxed) != 2)
+                        LOGI("frame timing: no on-screen reports (extension=%d), using the refresh signal", (int)g.vk.hasDisplayTiming);
+                    // The copy into the display's buffer still has to finish on the GPU.
+                    g.refreshNs = tick.periodNs;
+                    g.clock.onTick(tick.presentNs, tick.leadNs + 1'000'000, tick.periodNs);
+                }
+            }
+            if (g.refreshNs > 0)
+                g.refreshHz.store(static_cast<int>(std::lround(1e9 / static_cast<double>(g.refreshNs))), std::memory_order_relaxed);
+
             // Every frame to show, with the moment in the game its picture belongs to.
             struct Shown { const AhbImage *image; int64_t contentNs; bool real; };
             std::vector<Shown> plan;
             const int64_t captureNs = pendingFrame.captureTimestampNs;
-            if (g.vk.hasDisplayTiming && captureNs > 0 && !suppressGeneratedFrames) {
+            if (g.refreshNs > 0 && captureNs > 0 && !suppressGeneratedFrames) {
                 const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
                 int64_t span = frameGapNs;
                 if (span <= 0 || (source > 0 && span > source * 8 / 5)) span = source;
@@ -2376,11 +2414,21 @@ void workerThread() {
                 if (i >= plan.size()) { g.next = {}; return; }
                 g.next = {0, 0, plan[i].contentNs, captureNs, showNs, plan[i].real, steady};
             };
+            // With the refresh signal, this thread itself waits to post each frame. When that
+            // leaves too little time for the work, frames already fill the display anyway.
+            bool filled = false;
+            if (g.clock.ticks() && !plan.empty()) {
+                const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
+                const int64_t busy = plan.back().contentNs - plan.front().contentNs
+                    + g.workNs.load(std::memory_order_relaxed) * 11 / 10;
+                filled = source > 0 && busy > source;
+            }
+            g.steadyNotNeeded.store(filled, std::memory_order_relaxed);
             // The Smooth preset and an output limit do their own spacing.
             const bool steady = g.steadyTiming.load(std::memory_order_relaxed) && !plan.empty()
                 && g.targetFpsCapHz.load(std::memory_order_relaxed) == 0
                 && g.queueDepth.load(std::memory_order_relaxed) <= kLowDelayQueueDepth
-                && g.clock.ready();
+                && g.clock.ready() && !filled;
             g.steadyInUse.store(steady, std::memory_order_relaxed);
             // Adaptive ended on a generated frame. The picture may have stopped changing: when
             // nothing new comes in time, show the real one.
@@ -2403,12 +2451,12 @@ void workerThread() {
                     if (show == 0) continue;
                     // The display holds the frame until its moment, so it only has to be there in
                     // time. Post at most a refresh early, or at once when a new capture is in.
-                    const int64_t post = show - static_cast<int64_t>(g.clock.leadNs()) - g.clock.periodNs();
+                    const int64_t post = g.clock.postAt(show);
                     if (post > steadyNowNs()) {
                         std::unique_lock<std::mutex> lock(g.mu);
                         g.pendingCv.wait_until(lock,
                             State::Clock::time_point(std::chrono::nanoseconds(post)),
-                            []{ return g.stopRequested || !g.pending.empty(); });
+                            []{ return g.stopRequested || (!g.clock.ticks() && !g.pending.empty()); });
                     }
                     describe(i, show, true);
                     timedBlit(*plan[i].image);
@@ -2545,6 +2593,7 @@ void workerThread() {
             // counter stays equal to the real-FPS counter because we don't
             // increment generatedFrames here.
             blitOutputToWindow(g.inSlot[newSlot]);
+            g.next = {};
         }
 
 
@@ -2728,6 +2777,9 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
 
 
     g.stopRequested = false;
+    g.timingSource.store(0, std::memory_order_relaxed);
+    g.timingWorks = false;
+    startVsyncTicker();
     g.worker = std::thread(workerThread);
     // Do NOT build the swapchain here. At initContext time the overlay's
     // Surface is still owned by the mirror VirtualDisplay producer — it's
@@ -2912,6 +2964,7 @@ void shutdownRenderLoop() {
     }
     g.pendingCv.notify_all();
     if (g.worker.joinable()) g.worker.join();
+    stopVsyncTicker();
 
     {
         std::lock_guard<std::mutex> lock(g.mu);
@@ -3067,10 +3120,12 @@ void resetScreenTiming() {
     g.timingMode = -1;
 }
 
-std::array<double, 10> getScreenTiming() {
-    std::array<double, 10> out{};
+std::array<double, 12> getScreenTiming() {
+    std::array<double, 12> out{};
     std::lock_guard<std::mutex> lock(g.timingMu);
-    out[0] = g.timingWorks ? 1 : 0;
+    out[0] = g.timingSource.load(std::memory_order_relaxed);
+    out[10] = g.refreshHz.load(std::memory_order_relaxed);
+    out[11] = g.steadyNotNeeded.load(std::memory_order_relaxed) ? 1 : 0;
     out[1] = g.steadyInUse.load(std::memory_order_relaxed) ? 1 : 0;
     for (int i = 0; i < 2; ++i) {
         const ScreenTiming &t = g.onScreen[i];

@@ -116,6 +116,7 @@ class SettingsDrawerOverlay(
     private var solidTouchHint: TextView? = null
     private var lowFpsHint: TextView? = null
     private var timingHint: TextView? = null
+    private var timingStatus: TextView? = null
     private var lowFpsSource: () -> Int = { 0 }
     private var findSettings: (() -> Unit)? = null
     private var foundSettings: SettingsFinder.Result? = null
@@ -219,10 +220,13 @@ class SettingsDrawerOverlay(
     }
 
     private fun refreshTimingHint() {
-        timingHint?.text = ScreenTimingText.describe(
-            runCatching { NativeBridge.getScreenTiming() }.getOrNull(),
-            LsfgPreferences(ctx).steadyTiming(),
-        )
+        val t = runCatching { NativeBridge.getScreenTiming() }.getOrNull()
+        val on = LsfgPreferences(ctx).steadyTiming()
+        timingStatus?.apply {
+            text = ScreenTimingText.status(t, on)
+            setTextColor(if (on && text.startsWith("Working")) COLOR_PRIMARY else COLOR_ON_SURFACE_MUTED)
+        }
+        timingHint?.text = ScreenTimingText.numbers(t)
     }
 
     private fun refreshLowFpsHint() {
@@ -751,6 +755,7 @@ class SettingsDrawerOverlay(
             runCatching { NativeBridge.setSteadyTiming(it) }
             refreshTimingHint()
         })
+        pacingSection.addView(hint("").also { timingStatus = it })
         pacingSection.addView(hint("Shows each frame at a planned moment, for more even motion. To compare, play the same scene with it off and on."))
         pacingSection.addView(hint("").also { timingHint = it })
         refreshTimingHint()

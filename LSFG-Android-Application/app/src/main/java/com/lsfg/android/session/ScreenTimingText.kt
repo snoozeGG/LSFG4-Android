@@ -6,14 +6,19 @@ import java.util.Locale
 object ScreenTimingText {
     private const val ENOUGH_FRAMES = 1200
 
-    fun describe(t: DoubleArray?, switchedOn: Boolean): String {
-        if (t == null || t.size < 10 || t[0] == 0.0)
-            return "Nothing measured yet. If this stays while a game is moving, this phone doesn't report when frames appear, and the switch has no effect."
-        val lines = ArrayList<String>()
-        if (switchedOn && t[1] == 0.0) lines += "On, but not in use right now. It needs a moving game, and doesn't work with the Smooth preset or an output fps limit."
-        lines += line("Off", t, 2)
-        lines += line("On", t, 6)
-        return lines.joinToString("\n")
+    /** Whether the switch does anything right now. */
+    fun status(t: DoubleArray?, switchedOn: Boolean): String = when {
+        !switchedOn -> "Off"
+        t == null || t.size < 12 || t[0] == 0.0 -> "Not working yet. Close the menu and move in the game for a few seconds."
+        t[1] == 1.0 -> "Working (${t[10].toInt()} Hz screen)"
+        t[11] == 1.0 -> "Not needed here. Frames already fill every refresh of the screen."
+        else -> "Not working right now. It needs a moving game, and is not used with the Smooth preset or an output fps limit."
+    }
+
+    fun numbers(t: DoubleArray?): String {
+        if (t == null || t.size < 12 || t[0] == 0.0) return "Nothing measured yet."
+        val note = if (t[0] == 2.0) "\nEstimated: this phone doesn't report when frames appear." else ""
+        return line("Off", t, 2) + "\n" + line("On", t, 6) + note
     }
 
     private fun line(name: String, t: DoubleArray, at: Int): String {

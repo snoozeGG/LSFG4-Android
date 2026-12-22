@@ -44,6 +44,44 @@ public:
         if (showNs != 0 && postNs > changedNs_) judge(actualNs > showNs + period_ / 2);
     }
 
+    // For phones that don't report on-screen times: the display's own refresh signal says that a
+    // frame posted `leadNs` before `presentNs` appears then. Nothing holds frames back in this
+    // case, so they have to be posted in the right gap between two cutoffs; see postAt().
+    void onTick(int64_t presentNs, int64_t leadNs, int64_t periodNs) {
+        if (periodNs <= 0 || leadNs <= 0) return;
+        if (!ticks_ || std::llabs(period_ - periodNs) > periodNs / 50) {
+            reset();
+            ticks_ = true;
+            period_ = periodNs;
+            ref_ = presentNs;
+        }
+        const double off = static_cast<double>(presentNs - ref_) / static_cast<double>(period_);
+        const double rest = off - std::round(off);
+        misfit_ += (std::abs(rest) - misfit_) * 0.05;
+        ref_ += static_cast<int64_t>(std::llround(off)) * period_ + static_cast<int64_t>(rest * 0.1 * period_);
+        lead_ = static_cast<double>(leadNs);
+        ++seen_;
+    }
+    bool ticks() const { return ticks_; }
+
+    // The earliest moment to post a frame that should appear at `showNs`.
+    int64_t postAt(int64_t showNs) const {
+        // Early in the gap leaves the most room for being late, but not so early that the frame
+        // slips in before the cutoff ahead of it.
+        const double early = ticks_ ? 0.75 : 1.0;
+        return showNs - static_cast<int64_t>(lead_ + early * static_cast<double>(period_));
+    }
+
+    // Without reports: when a frame posted at `postNs` should appear.
+    int64_t expectShown(int64_t postNs) {
+        const double p = static_cast<double>(period_);
+        int64_t slot = static_cast<int64_t>(std::ceil((static_cast<double>(postNs - ref_) + lead_) / p));
+        const int64_t last = std::llround(static_cast<double>(expected_ - ref_) / p);
+        if (expected_ != 0 && slot <= last) slot = last + 1;
+        expected_ = ref_ + slot * period_;
+        return expected_;
+    }
+
     // A real frame captured at `captureNs`; `delayNs` is how long after its own moment the first
     // picture of this group is ready to post.
     void onFrame(int64_t captureNs, int64_t delayNs) {
@@ -73,6 +111,7 @@ public:
         const double phase = std::atan2(sin_, cos_) / (2 * M_PI) * p;
         // Refreshes between a picture's own moment and its place on the screen. This is a first
         // guess on the safe side; judge() then finds the shortest one that works.
+        // With the refresh signal, posting waits for the gap, which can cost part of a refresh.
         if (delay_ == 0) delay_ = std::max(1.0, std::ceil((typical_ + lead_ + phase) / p));
         int64_t slot = std::llround((static_cast<double>(contentNs - ref_) - phase) / p + delay_);
         // One picture per refresh, but don't let a slip become a lasting delay.
@@ -88,6 +127,8 @@ public:
     void onPosted(int64_t postNs, int64_t showNs) {
         const int64_t soonest = std::max(postNs + static_cast<int64_t>(lead_), showNs - period_ / 2);
         queuedTo_ = std::max(queuedTo_ + period_, soonest);
+        if (ticks_ && showNs != 0 && postNs > changedNs_)
+            judge(postNs + static_cast<int64_t>(lead_) > showNs);
     }
     // Frames are piling up in front of the display, which delays everything after them for as
     // long as output and display run equally fast. Leaving out a generated frame ends that.
@@ -125,7 +166,8 @@ private:
     double slow_ = 0;
     int pause_ = 0;
     int judged_ = 0, late_ = 0, patience_ = 120;
-    bool trying_ = false;
+    bool trying_ = false, ticks_ = false;
+    int64_t expected_ = 0;
     double misfit_ = 0, lead_ = 0, typical_ = 0, delay_ = 0, cos_ = 0, sin_ = 0;
     int seen_ = 0, frames_ = 0, far_ = 0;
 };
