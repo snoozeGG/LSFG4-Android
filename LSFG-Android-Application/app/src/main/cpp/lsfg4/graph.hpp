@@ -47,7 +47,10 @@ public:
     // Zero every internal image. Must run once before anything else.
     void initialize(const LSFG::Core::CommandBuffer &cmd);
     // Image preparation and motion for a real frame. parity 0 reads in0, 1 reads in1.
-    void record_prepass(const LSFG::Core::CommandBuffer &cmd, size_t parity);
+    // other: read the images given to add_inputs instead.
+    void record_prepass(const LSFG::Core::CommandBuffer &cmd, size_t parity, bool other = false);
+    // A second pair of inputs, of the same size and format, to choose from.
+    void add_inputs(LSFG::Vulkan &vk, const LSFG::Core::Image &in0, const LSFG::Core::Image &in1);
     // One generated frame between the previous and current real frames.
     void record_output(const LSFG::Core::CommandBuffer &cmd, size_t parity, size_t index);
 
@@ -77,6 +80,7 @@ private:
     bool hdr_ = false;
     float invFlowScale_ = 1.F;
     std::array<std::vector<Pass>, 2> prepass_;
+    std::vector<Pass> otherFirst_; // the only pass that reads the inputs, for add_inputs
     std::array<std::vector<Pass>, 2> outputs_;
 };
 

@@ -115,8 +115,8 @@ class SettingsDrawerOverlay(
     private var shortcutHint: TextView? = null
     private var solidTouchHint: TextView? = null
     private var lowFpsHint: TextView? = null
-    private var timingHint: TextView? = null
     private var timingStatus: TextView? = null
+    private var textFixStatus: TextView? = null
     private var lowFpsSource: () -> Int = { 0 }
     private var findSettings: (() -> Unit)? = null
     private var foundSettings: SettingsFinder.Result? = null
@@ -131,6 +131,7 @@ class SettingsDrawerOverlay(
             solidTouchHint?.text = SolidTouch.status(ctx)
             refreshLowFpsHint()
             refreshTimingHint()
+            refreshTextFixStatus()
             mainHandler.postDelayed(this, 2000)
         }
     }
@@ -223,10 +224,19 @@ class SettingsDrawerOverlay(
         val t = runCatching { NativeBridge.getScreenTiming() }.getOrNull()
         val on = LsfgPreferences(ctx).steadyTiming()
         timingStatus?.apply {
+            visibility = if (on) View.VISIBLE else View.GONE
             text = ScreenTimingText.status(t, on)
             setTextColor(if (on && text.startsWith("Working")) COLOR_PRIMARY else COLOR_ON_SURFACE_MUTED)
         }
-        timingHint?.text = ScreenTimingText.numbers(t)
+    }
+
+    private fun refreshTextFixStatus() {
+        val line = runCatching { NativeBridge.getTextFixStatus() }.getOrDefault("")
+        textFixStatus?.apply {
+            visibility = if (line.isEmpty()) View.GONE else View.VISIBLE
+            text = line
+            setTextColor(if (line.startsWith("Working")) COLOR_PRIMARY else COLOR_ON_SURFACE_MUTED)
+        }
     }
 
     private fun refreshLowFpsHint() {
@@ -688,6 +698,18 @@ class SettingsDrawerOverlay(
                 NativeBridge.setCleanMotion(it)
                 refreshPresetRow()
             })
+            moreSection.addView(switchRow(
+                label = "Fix doubled HUD text (test)",
+                initial = prefs.textFix(),
+            ) {
+                Log.i(TAG, "live: textFix=$it")
+                prefs.setTextFix(it)
+                runCatching { NativeBridge.setTextFix(it) }
+                refreshTextFixStatus()
+            })
+            moreSection.addView(hint("Keeps still text and lines from doubling while the camera moves. Uses a bit more power."))
+            moreSection.addView(hint("").also { textFixStatus = it })
+            refreshTextFixStatus()
         }
         moreSection.addView(switchRow(
             label = "Remember settings for this game",
@@ -747,7 +769,7 @@ class SettingsDrawerOverlay(
         // ---- Pacing (separate section — was previously nested inside frame gen) ---------
         val pacingSection = collapsibleSection(panel, "PACING")
         pacingSection.addView(switchRow(
-            label = "Steadier frame timing (test)",
+            label = "Steadier frame timing",
             initial = prefs.steadyTiming(),
         ) {
             Log.i(TAG, "live: steadyTiming=$it")
@@ -755,14 +777,9 @@ class SettingsDrawerOverlay(
             runCatching { NativeBridge.setSteadyTiming(it) }
             refreshTimingHint()
         })
+        pacingSection.addView(hint("Can reduce small stutters at 30 fps ×2."))
         pacingSection.addView(hint("").also { timingStatus = it })
-        pacingSection.addView(hint("Shows each frame at a planned moment, for more even motion. To compare, play the same scene with it off and on."))
-        pacingSection.addView(hint("").also { timingHint = it })
         refreshTimingHint()
-        pacingSection.addView(linkButton("Measure again") {
-            runCatching { NativeBridge.resetScreenTiming() }
-            refreshTimingHint()
-        })
         buildPacingControls(pacingSection, prefs, initial)
 
         panel.addView(divider())

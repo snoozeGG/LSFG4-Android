@@ -285,12 +285,16 @@ Java_com_lsfg_android_session_NativeBridge_setCleanMotion(JNIEnv *, jobject, jbo
     lsfg_android::setCleanMotion(enabled == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_lsfg_android_session_NativeBridge_setSteadyTiming(JNIEnv *, jobject, jboolean enabled) {
-    lsfg_android::setSteadyTiming(enabled == JNI_TRUE);
+Java_com_lsfg_android_session_NativeBridge_setTextFix(JNIEnv *, jobject, jboolean enabled) {
+    lsfg_android::setTextFix(enabled == JNI_TRUE);
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_lsfg_android_session_NativeBridge_getTextFixStatus(JNIEnv *env, jobject) {
+    return env->NewStringUTF(lsfg_android::getTextFixStatus().c_str());
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_lsfg_android_session_NativeBridge_resetScreenTiming(JNIEnv *, jobject) {
-    lsfg_android::resetScreenTiming();
+Java_com_lsfg_android_session_NativeBridge_setSteadyTiming(JNIEnv *, jobject, jboolean enabled) {
+    lsfg_android::setSteadyTiming(enabled == JNI_TRUE);
 }
 extern "C" JNIEXPORT jdoubleArray JNICALL
 Java_com_lsfg_android_session_NativeBridge_getScreenTiming(JNIEnv *env, jobject) {

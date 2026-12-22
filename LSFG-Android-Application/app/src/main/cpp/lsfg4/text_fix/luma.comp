@@ -1,0 +1,19 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Half-size brightness of the real frame, for the text finder on the CPU.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "common.glsl"
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.stride || p.y >= pc.half_.y) return;
+    vec2 size = vec2(textureSize(sampler2D(texA, smp), 0));
+    uint word = 0u;
+    for (int i = 0; i < 4; ++i) {
+        // Sampling at the shared corner averages 2x2 pixels.
+        vec2 at = (vec2(p.x * 4 + i, p.y) * 2.0 + 1.0) / size;
+        float y = dot(textureLod(sampler2D(texA, smp), at, 0.0).rgb, vec3(0.299, 0.587, 0.114));
+        word |= uint(y * 255.0 + 0.5) << (i * 8);
+    }
+    words[p.y * pc.stride + p.x] = word;
+}

@@ -552,7 +552,11 @@ class LsfgPreferences(ctx: Context) {
     fun touchModeOn(): Boolean =
         prefs.getBoolean(KEY_TOUCH_MODE, !com.lsfg.android.session.Controllers.connected())
 
-    /** Shows frames at planned display refreshes. Off until tests show that it helps. */
+    /** Keeps HUD text from doubling. Off until it is tested on more phones and games. */
+    fun textFix(): Boolean = prefs.getBoolean(KEY_TEXT_FIX, false)
+    fun setTextFix(value: Boolean) = prefs.edit().putBoolean(KEY_TEXT_FIX, value).apply()
+
+    /** Shows frames at planned display refreshes. A small gain at 30 fps x2, so it stays optional. */
     fun steadyTiming(): Boolean = prefs.getBoolean(KEY_STEADY_TIMING, false)
     fun setSteadyTiming(value: Boolean) = prefs.edit().putBoolean(KEY_STEADY_TIMING, value).apply()
 
@@ -608,6 +612,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FPS_CORNER = "fps_counter_corner"
         private const val KEY_PER_GAME = "per_game_settings"
         private const val KEY_SHORTCUT_SEEN = "shortcut_seen"
+        private const val KEY_TEXT_FIX = "text_fix"
         private const val KEY_STEADY_TIMING = "steady_timing"
         private const val KEY_LOW_FPS_NOTICE = "low_fps_notice"
         private const val KEY_SOLID_TOUCH = "solid_touch"

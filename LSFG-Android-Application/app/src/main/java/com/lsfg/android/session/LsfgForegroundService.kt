@@ -426,6 +426,7 @@ class LsfgForegroundService : Service() {
                     NativeBridge.setGpuPriority(cfg.gpuPriority)
                     NativeBridge.setCleanMotion(cfg.cleanMotion)
                     NativeBridge.setSteadyTiming(LsfgPreferences(this).steadyTiming())
+                    NativeBridge.setTextFix(LsfgPreferences(this).textFix())
                     NativeBridge.setAdaptiveTarget(if (cfg.adaptiveActive()) cfg.adaptiveTargetFps else 0)
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
@@ -868,6 +869,7 @@ class LsfgForegroundService : Service() {
                     NativeBridge.setGpuPriority(cfg.gpuPriority)
                     NativeBridge.setCleanMotion(cfg.cleanMotion)
                     NativeBridge.setSteadyTiming(LsfgPreferences(this).steadyTiming())
+                    NativeBridge.setTextFix(LsfgPreferences(this).textFix())
                     NativeBridge.setAdaptiveTarget(if (cfg.adaptiveActive()) cfg.adaptiveTargetFps else 0)
                     NativeBridge.initContext(
                         cacheDir = cacheDir,

@@ -2811,6 +2811,7 @@ std::string getEngineStatus() {
     if (LSFG::GpuPriority::granted.load()) s += " · priority";
     if (const int hz = g.adaptiveHz.load(std::memory_order_relaxed); hz > 0 && model == 40) s += " · adaptive " + std::to_string(hz);
     else if (model == 40 && g.cleanMotion.load(std::memory_order_relaxed)) s += " · clean";
+    if (model == 40 && LSFG_4_0::textStatus().running) s += " · text fix";
     const double work = static_cast<double>(g.workNs.load(std::memory_order_relaxed)) / 1e6;
     const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed)) / 1e6;
     if (work > 0 && source > 0) {
@@ -3138,6 +3139,23 @@ std::array<double, 12> getScreenTiming() {
 }
 
 void setCleanMotion(bool enabled) { g.cleanMotion.store(enabled, std::memory_order_relaxed); }
+
+void setTextFix(bool enabled) { LSFG_4_0::setTextFix(enabled); }
+
+std::string getTextFixStatus() {
+    const int model = g.activeModel.load(std::memory_order_relaxed);
+    if (model == 0) return "";
+    if (model != 40) return "Needs LSFG 4.";
+    const auto t = LSFG_4_0::textStatus();
+    if (!t.enabled) return "";
+    if (!t.error.empty()) return "Couldn't start: " + t.error;
+    if (!t.running) return "Starting…";
+    if (!t.found) return "On. Nothing to fix right now.";
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "Working on %.1f%% of the screen (%.1f ms to find text).",
+                  static_cast<double>(t.covered) * 100, static_cast<double>(t.findMs));
+    return buf;
+}
 
 void setAdaptiveTarget(int hz) {
     // The worker thread owns adaptiveNextNs and resets it itself when it no longer fits.

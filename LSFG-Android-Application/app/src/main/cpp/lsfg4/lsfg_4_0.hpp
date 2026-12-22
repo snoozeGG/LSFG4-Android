@@ -26,6 +26,15 @@ void initialize(uint64_t deviceUUID, bool isHdr, float flowScale,
 // alternating in0 and in1.
 // positions says where each one sits between the previous (0) and the newest (1) real frame.
 void present(const std::vector<float> &positions);
+// Keeps HUD text from doubling, see text_fix.hpp. Can be switched at any time, from any thread;
+// takes effect with the next frame.
+void setTextFix(bool enabled);
+struct TextStatus {
+    bool enabled = false, running = false, found = false;
+    float covered = 0, findMs = 0;
+    std::string error; // why it could not start
+};
+TextStatus textStatus();
 void waitIdle();
 void finalize();
 

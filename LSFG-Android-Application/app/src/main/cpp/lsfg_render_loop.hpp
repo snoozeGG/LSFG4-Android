@@ -144,6 +144,10 @@ void setBypass(bool bypass);
 void setAntiArtifacts(bool enabled);
 void setCleanMotion(bool enabled);
 
+// Keeps HUD text from doubling, LSFG 4 only. The status is one line for the menu, or empty.
+void setTextFix(bool enabled);
+std::string getTextFixStatus();
+
 // Lets the display show each frame at a planned refresh, for even motion.
 void setSteadyTiming(bool enabled);
 

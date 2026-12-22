@@ -1,0 +1,19 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Fills what is unknown at this size from the next smaller one.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "common.glsl"
+layout(set = 0, binding = 4, rgba16f) uniform image2D dst;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(dst);
+    if (any(greaterThanEqual(p, size))) return;
+    vec4 here = imageLoad(dst, p);
+    float known = min(here.a * 2.0, 1.0);
+    vec3 color = here.rgb / max(here.a, 1e-3);
+    if (known < 1.0) {
+        vec4 coarse = textureLod(sampler2D(texA, smp), (vec2(p) + 0.5) / vec2(2 * textureSize(sampler2D(texA, smp), 0)), 0.0);
+        color = mix(coarse.rgb / max(coarse.a, 1e-3), color, known);
+    }
+    imageStore(dst, p, vec4(color, 1.0));
+}

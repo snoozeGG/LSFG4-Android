@@ -1,0 +1,14 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The real frame with the text painted over. This is what LSFG 4 gets to see.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "common.glsl"
+layout(set = 0, binding = 4, rgba8) writeonly uniform image2D dst;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(dst);
+    if (any(greaterThanEqual(p, size))) return;
+    vec4 color = texelFetch(sampler2D(texA, smp), p, 0);
+    if (maskAt(p >> 1) != 0u) color.rgb = textureLod(sampler2D(texB, smp), (vec2(p) + 0.5) / vec2(2 * pc.half_), 0.0).rgb;
+    imageStore(dst, p, color);
+}

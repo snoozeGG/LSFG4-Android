@@ -5,6 +5,7 @@
 
 #include "lsfg_4_0.hpp"
 #include "graph.hpp"
+#include "text_fix.hpp"
 
 #include "common/exception.hpp"
 #include "common/utils.hpp"
@@ -14,8 +15,11 @@
 #include "core/image.hpp"
 #include "core/instance.hpp"
 
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 
@@ -34,14 +38,21 @@ struct Session {
     // Kept alive until the GPU is done with them.
     std::vector<Core::CommandBuffer> commands;
     // The work of a frame only depends on which input is the new one, so each side is
-    // recorded once: the prepass, then one buffer per generated frame.
-    std::vector<Core::CommandBuffer> recorded[2];
+    // recorded once for each mode: the prepass, then one buffer per generated frame.
+    enum Mode : uint8_t { Plain, Looking, Fixing }; // text fix off, on without text, on with text
+    std::array<std::array<std::vector<Core::CommandBuffer>, 3>, 2> recorded;
+    std::unique_ptr<TextFix> text;
+    int looked = -1; // the side whose brightness is ready for the text finder
     std::vector<float> positions;
     std::optional<Core::Fence> fence;
     uint64_t frame = 0;
 };
 
 std::unique_ptr<Session> session;
+
+std::atomic<bool> textWanted{false};
+std::mutex textMutex; // for the status, which other threads ask for
+TextStatus textState;
 
 // The app owns these buffers and hands them over in GENERAL layout.
 void transfer(const Core::CommandBuffer &cmd, const Core::Image &image, bool acquire,
@@ -77,9 +88,11 @@ void submit(Session &s, std::optional<Core::Fence> fence, Record record) {
     cmd.submit(s.vk.device.getComputeQueue(), fence);
 }
 
-void recordPrepass(Session &s, const Core::CommandBuffer &cmd, size_t parity) {
+void recordPrepass(Session &s, const Core::CommandBuffer &cmd, size_t parity, Session::Mode mode = Session::Plain) {
     for (const auto &image : s.in) transfer(cmd, image, true, VK_ACCESS_2_SHADER_READ_BIT);
-    s.graph->record_prepass(cmd, parity);
+    if (mode != Session::Plain) s.text->record_look(cmd, parity);
+    if (mode == Session::Fixing) s.text->record_take_out(cmd, parity);
+    s.graph->record_prepass(cmd, parity, mode == Session::Fixing);
     for (const auto &image : s.in) transfer(cmd, image, false, VK_ACCESS_2_SHADER_READ_BIT);
 }
 
@@ -121,6 +134,53 @@ void initialize(uint64_t deviceUUID, bool isHdr, float flowScale,
     if (!s.fence->wait(s.vk.device)) throw std::runtime_error("LSFG 4 initialization timed out");
 }
 
+namespace {
+
+// Which way to run this frame. The GPU is idle.
+Session::Mode textMode(Session &s) {
+    TextStatus state;
+    state.enabled = textWanted.load(std::memory_order_relaxed);
+    {
+        const std::scoped_lock lock(textMutex);
+        state.error = state.enabled ? textState.error : ""; // off and on again tries once more
+    }
+    auto mode = Session::Plain;
+    if (state.enabled && state.error.empty()) {
+        try {
+            if (!s.text) {
+                auto text = std::make_unique<TextFix>(s.vk.device, s.in[0], s.in[1], s.outputs);
+                s.graph->add_inputs(s.vk, text->clean(0), text->clean(1));
+                Core::Fence done(s.vk.device);
+                submit(s, done, [&](const Core::CommandBuffer &cmd) { text->initialize(cmd); });
+                if (!done.wait(s.vk.device)) throw std::runtime_error("the text fix timed out");
+                for (auto &side : s.recorded)
+                    for (auto m : {Session::Looking, Session::Fixing}) side.at(m).clear();
+                s.text = std::move(text);
+                s.looked = -1;
+            }
+            mode = s.text->update(s.looked) ? Session::Fixing : Session::Looking;
+            const auto now = s.text->status();
+            state.running = now.running;
+            state.found = now.found;
+            state.covered = now.covered;
+            state.findMs = now.findMs;
+        } catch (const std::exception &e) {
+            vkDeviceWaitIdle(s.vk.device.handle());
+            s.text.reset();
+            state.error = e.what();
+            mode = Session::Plain;
+        }
+    } else if (s.text && s.looked >= 0) {
+        s.text->forget(); // switched off: start fresh when it comes back
+    }
+    s.looked = mode == Session::Plain ? -1 : static_cast<int>(s.frame % 2);
+    const std::scoped_lock lock(textMutex);
+    textState = state;
+    return mode;
+}
+
+} // namespace
+
 void present(const std::vector<float> &positions) {
     if (!session || !session->graph) throw std::logic_error("LSFG 4 is not initialized");
     auto &s = *session;
@@ -141,16 +201,24 @@ void present(const std::vector<float> &positions) {
     if (s.frame == 0) {
         submit(s, std::nullopt, [&](const Core::CommandBuffer &cmd) { recordPrepass(s, cmd, 1); });
     }
-    auto &work = s.recorded[parity];
+    const auto mode = textMode(s);
+    auto &work = s.recorded.at(parity).at(mode);
     if (work.empty()) {
         for (size_t i = 0; i <= s.outputs.size(); ++i) {
             auto &cmd = work.emplace_back(s.vk.device, s.vk.commandPool);
             cmd.begin(/*reusable*/ true);
             if (i == 0) {
-                recordPrepass(s, cmd, parity);
+                recordPrepass(s, cmd, parity, mode);
             } else {
+                const bool fix = mode == Session::Fixing;
+                if (fix) // the real frames, which the text comes from
+                    for (const auto &image : s.in) transfer(cmd, image, true, VK_ACCESS_2_SHADER_READ_BIT);
                 transfer(cmd, s.outputs[i - 1], true, VK_ACCESS_2_SHADER_WRITE_BIT);
                 s.graph->record_output(cmd, parity, i - 1);
+                if (fix) {
+                    s.text->record_put_back(cmd, parity, i - 1);
+                    for (const auto &image : s.in) transfer(cmd, image, false, VK_ACCESS_2_SHADER_READ_BIT);
+                }
                 transfer(cmd, s.outputs[i - 1], false, VK_ACCESS_2_SHADER_WRITE_BIT);
             }
             cmd.end();
@@ -165,6 +233,13 @@ void present(const std::vector<float> &positions) {
     ++s.frame;
 }
 
+void setTextFix(bool enabled) { textWanted.store(enabled, std::memory_order_relaxed); }
+
+TextStatus textStatus() {
+    const std::scoped_lock lock(textMutex);
+    return textState;
+}
+
 void waitIdle() {
     if (session) vkDeviceWaitIdle(session->vk.device.handle());
 }
@@ -173,6 +248,8 @@ void finalize() {
     if (!session) return;
     vkDeviceWaitIdle(session->vk.device.handle());
     session.reset();
+    const std::scoped_lock lock(textMutex);
+    textState = {};
 }
 
 } // namespace LSFG_4_0

@@ -95,6 +95,8 @@ add_library(lsfg-android SHARED
     lsfg4/graph.cpp
     lsfg4/fp16.cpp
     lsfg4/lsfg_4_0.cpp
+    lsfg4/text_finder.cpp
+    lsfg4/text_fix.cpp
     android_vk_probe.cpp
     android_vk_session.cpp
     ahb_image_bridge.cpp
@@ -106,6 +108,9 @@ add_library(lsfg-android SHARED
     cpu_postprocess.cpp
     crash_reporter.cpp
 )
+
+# Goes over every real frame on the CPU, so it is built for speed in debug builds too.
+set_source_files_properties(lsfg4/text_finder.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 
 target_link_libraries(lsfg-android
     PRIVATE

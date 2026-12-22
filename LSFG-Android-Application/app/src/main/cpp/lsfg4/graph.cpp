@@ -425,10 +425,41 @@ void Graph::record_batch(const Core::CommandBuffer &cmd, Pass *first, size_t cou
     }
 }
 
-void Graph::record_prepass(const Core::CommandBuffer &cmd, size_t parity) {
+void Graph::record_prepass(const Core::CommandBuffer &cmd, size_t parity, bool other) {
     auto &passes = prepass_.at(parity % 2);
-    for (size_t i = 0; i < passes.size(); i += passes[i].batch)
+    size_t i = 0;
+    if (other) {
+        record_batch(cmd, &otherFirst_.at(parity % 2), 1);
+        i = 1;
+    }
+    for (; i < passes.size(); i += passes[i].batch)
         record_batch(cmd, &passes[i], passes[i].batch);
+}
+
+void Graph::add_inputs(Vulkan &vk, const Core::Image &in0, const Core::Image &in1) {
+    // Pass 401 again, with everything but its input as it was.
+    const auto &spec = spec_of(401);
+    const auto module = vk.shaders.getShader(vk.device, "401", {
+        {spec.buffers, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+        {1, VK_DESCRIPTOR_TYPE_SAMPLER},
+        {spec.sampled, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+        {spec.storage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    });
+    const auto clamp = vk.resources.getSampler(vk.device,
+        VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_COMPARE_OP_ALWAYS, false);
+    otherFirst_.clear();
+    for (size_t p = 0; p < 2; ++p) {
+        Pass pass = prepass_.at(p).front();
+        pass.set = Core::DescriptorSet(vk.device, pool_, module);
+        pass.sampled = {p == 0 ? in0 : in1};
+        pass.set.update(vk.device)
+            .add(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, constants_.front())
+            .add(VK_DESCRIPTOR_TYPE_SAMPLER, clamp)
+            .add(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, pass.sampled)
+            .add(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pass.storage)
+            .build();
+        otherFirst_.push_back(std::move(pass));
+    }
 }
 
 void Graph::set_position(const Core::Device &device, size_t index, float position) {
