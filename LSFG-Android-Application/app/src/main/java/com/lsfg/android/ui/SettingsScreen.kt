@@ -94,7 +94,7 @@ fun SettingsScreen(nav: NavHostController) {
                 when (state.captureSource) {
                     CaptureSource.SHIZUKU -> "Shizuku capture"
                     CaptureSource.ROOT -> "root capture"
-                    else -> "screen capture"
+                    else -> "screen share"
                 },
             ).joinToString(", "),
         ) { nav.navigate(Routes.OVERLAY_DISPLAY) }

@@ -65,6 +65,8 @@ import com.lsfg.android.prefs.OverlayMode
 import com.lsfg.android.session.AutoOverlayController
 import com.lsfg.android.session.DllReport
 import com.lsfg.android.session.NativeBridge
+import com.lsfg.android.ui.components.SegmentedChoice
+import com.lsfg.android.ui.components.Choice
 import com.lsfg.android.ui.components.IconBadge
 import com.lsfg.android.ui.components.LsfgCard
 import com.lsfg.android.ui.components.LsfgTopBar
@@ -685,35 +687,18 @@ fun OverlayDisplayScreen(nav: NavHostController) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = state.captureSource == CaptureSource.MEDIA_PROJECTION,
-                    onClick = {
-                        prefs.setCaptureSource(CaptureSource.MEDIA_PROJECTION)
-                        refreshConfigState(prefs)
-                    },
-                    label = { Text(stringResource(R.string.capture_mode_mediaprojection)) },
-                    modifier = Modifier.weight(1f),
-                )
-                FilterChip(
-                    selected = state.captureSource == CaptureSource.SHIZUKU,
-                    onClick = {
-                        prefs.setCaptureSource(CaptureSource.SHIZUKU)
-                        refreshConfigState(prefs)
-                    },
-                    label = { Text(stringResource(R.string.capture_mode_shizuku)) },
-                    modifier = Modifier.weight(1f),
-                )
-                FilterChip(
-                    selected = state.captureSource == CaptureSource.ROOT,
-                    onClick = {
-                        prefs.setCaptureSource(CaptureSource.ROOT)
-                        refreshConfigState(prefs)
-                    },
-                    label = { Text(stringResource(R.string.capture_mode_root)) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            SegmentedChoice(
+                choices = listOf(
+                    Choice(CaptureSource.MEDIA_PROJECTION, stringResource(R.string.capture_mode_mediaprojection)),
+                    Choice(CaptureSource.SHIZUKU, stringResource(R.string.capture_mode_shizuku)),
+                    Choice(CaptureSource.ROOT, stringResource(R.string.capture_mode_root)),
+                ),
+                selected = state.captureSource,
+                onSelect = {
+                    prefs.setCaptureSource(it)
+                    refreshConfigState(prefs)
+                },
+            )
         }
 
         TailNote()
