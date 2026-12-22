@@ -6,6 +6,7 @@
 #include "text_fix/spirv.hpp"
 
 #include "common/exception.hpp"
+#include "common/pipeline_cache.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -164,7 +165,7 @@ VkPipeline TextFix::pipeline(const uint32_t *code, size_t bytes) {
         .layout = layout_,
     };
     VkPipeline result = VK_NULL_HANDLE;
-    const auto made = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &result);
+    const auto made = vkCreateComputePipelines(dev, PipelineCache::handle, 1, &info, nullptr, &result);
     vkDestroyShaderModule(dev, module, nullptr);
     check(made, "text fix: pipeline");
     pipelines_.push_back(result);

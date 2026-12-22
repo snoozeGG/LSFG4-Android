@@ -159,6 +159,9 @@ std::array<double, 12> getScreenTiming();
 void resetScreenTiming();
 // Adaptive frame generation: aim for this output rate (0 = off, use the fixed multiplier).
 void setAdaptiveTarget(int hz);
+// Changes the multiplier without a restart, which would stop the picture. False when that isn't
+// possible: with LSFG 3.1, or when it needs more frames than there is room for.
+bool setMultiplierNow(int multiplier);
 
 // Report the display's vsync period in nanoseconds (e.g. 16_666_666 for a
 // 60 Hz display, 8_333_333 for 120 Hz). When set to a positive value the

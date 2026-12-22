@@ -134,6 +134,13 @@ public:
     // long as output and display run equally fast. Leaving out a generated frame ends that.
     bool behind(int64_t showNs) const { return queuedTo_ + period_ > showNs + period_ * 3 / 2; }
 
+    // The same without planned moments: a frame posted now would wait almost two refreshes for
+    // its turn, because earlier ones still have to be shown.
+    bool piledUp(int64_t nowNs) const {
+        return ticks_ && expected_ != 0 &&
+            static_cast<double>(expected_ + period_ - nowNs) > lead_ + 1.8 * static_cast<double>(period_);
+    }
+
     double leadNs() const { return lead_; }
     int64_t periodNs() const { return period_; }
 

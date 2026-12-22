@@ -2,6 +2,7 @@
 #include "vsync_ticker.hpp"
 #include "lsfg_render_loop.hpp"
 #include "common/gpu_priority.hpp"
+#include "common/pipeline_cache.hpp"
 #include "android_vk_session.hpp"
 #include "android_vk_probe.hpp"
 #include "ahb_image_bridge.hpp"
@@ -102,7 +103,7 @@ struct State {
     bool hdr = false;
     float flowScale = 1.0f;
     int32_t framegenCtxId = -1;
-    int multiplier = 2;          // generationCount
+    std::atomic<int> multiplier{2}; // generated frames per real one; can change while running
 
     VulkanSession vk{};
 
@@ -310,6 +311,7 @@ struct State {
     uint32_t presentId = 0;
     Presented next{};              // describes the frame about to be posted; contentNs 0: unknown
     int64_t refreshNs = 0;         // as the display reports it
+    int64_t displayWaitNs = 0;     // time this frame spent waiting for the display to take one
     std::mutex timingMu;
     ScreenTiming onScreen[2];      // measured with steadier timing off and on
     int timingMode = -1;           // which of them the last frame went to
@@ -526,20 +528,25 @@ bool shouldSuppressGeneratedFrames(const AhbImage &prev, const AhbImage &cur) {
 // Up to this queue depth (every preset but Smooth) delay matters more than showing every frame.
 constexpr int kLowDelayQueueDepth = 4;
 
+// One refresh of the display. The rate the phone could reach is only a stand-in until the real
+// one is known: many phones stay at 60 Hz in a game although the display can do 120.
+int64_t displayPeriodNs() {
+    return g.refreshNs > 0 ? g.refreshNs : g.vsyncPeriodNs.load(std::memory_order_relaxed);
+}
+
 // How long a generated frame stays on screen with "Cleaner motion": one display refresh, less a
 // margin so the next frame makes the following one. Zero when it shares the time evenly.
 std::chrono::nanoseconds generatedHold() {
     if (!g.lsfg4 || !g.cleanMotion.load(std::memory_order_relaxed)) return {};
-    const int64_t period = g.vsyncPeriodNs.load(std::memory_order_relaxed);
+    const int64_t period = displayPeriodNs();
     return std::chrono::nanoseconds((period > 0 ? period : 8'333'333) - 1'500'000);
 }
 
 // Where each generated frame belongs between the two real ones, so that movement stays even
 // although the frames aren't shown equally long.
-std::vector<float> generatedPositions() {
-    const size_t n = g.outputs.size();
+std::vector<float> generatedPositions(size_t n) {
     std::vector<float> positions(n);
-    const int64_t period = g.vsyncPeriodNs.load(std::memory_order_relaxed);
+    const int64_t period = displayPeriodNs();
     const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed));
     const bool brief = generatedHold().count() > 0 && source > 0;
     for (size_t i = 0; i < n; ++i) {
@@ -567,7 +574,8 @@ std::vector<float> planAdaptive(int targetHz, size_t capacity, int64_t gapNs, bo
     showReal = true;
     const double source = static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed));
     if (targetHz <= 0 || source <= 0) return generated;
-    const double period = 1e9 / static_cast<double>(targetHz);
+    // More frames than the display can show would only wait in line and add delay.
+    const double period = std::max(1e9 / static_cast<double>(targetHz), static_cast<double>(g.refreshNs));
     if (period >= source) { // the game is already as fast as the target
         g.adaptiveNextNs = period;
         return generated;
@@ -972,9 +980,11 @@ bool blitOutputToSwapchain(const AhbImage &src) {
     g.swap.acquireCursor = (g.swap.acquireCursor + 1) % g.swap.acquireSems.size();
 
     uint32_t imageIdx = 0;
+    const int64_t askedAt = steadyNowNs();
     const VkResult ar = g.vk.fn.vkAcquireNextImageKHR(g.vk.device, g.swap.swapchain,
         500ULL * 1'000'000ULL,  // 500 ms: generous — SurfaceFlinger normally returns in <16ms
         acquireSem, VK_NULL_HANDLE, &imageIdx);
+    g.displayWaitNs += steadyNowNs() - askedAt;
     if (ar == VK_ERROR_OUT_OF_DATE_KHR) {
         g.swap.outOfDate = true;
         return false;
@@ -1609,10 +1619,10 @@ bool initFramegen(const char *cacheDir) {
     try {
         if (g.performanceMode) {
             LSFG_3_1P::initialize(g.vk.deviceUuid, g.hdr, g.flowScale,
-                                  static_cast<uint64_t>(g.multiplier), loader);
+                                  static_cast<uint64_t>(g.multiplier.load()), loader);
         } else {
             LSFG_3_1::initialize(g.vk.deviceUuid, g.hdr, g.flowScale,
-                                 static_cast<uint64_t>(g.multiplier), loader);
+                                 static_cast<uint64_t>(g.multiplier.load()), loader);
         }
         return true;
     } catch (const std::exception &e) {
@@ -1628,6 +1638,7 @@ bool initFramegen(const char *cacheDir) {
 // released and the caller continues with LSFG 3.1.
 bool initLsfg4(const char *cacheDir) {
     const std::string cache(cacheDir ? cacheDir : "");
+    LSFG::PipelineCache::path = cache.empty() ? "" : cache + "/lsfg4_pipelines.bin";
     if (!lsfg40_shaders_available(cache)) {
         LOGE("LSFG 4 requested but its shaders are not in the cache — using LSFG 3.1");
         return false;
@@ -2054,6 +2065,10 @@ void workerThread() {
             g.pending.pop_front();
         }
         const auto frameWorkStartedAt = State::Clock::now();
+        // The multiplier can change at any time; one frame is made with one value.
+        const size_t outputCount = std::min(g.outputs.size(),
+            static_cast<size_t>(std::max(1, g.multiplier.load(std::memory_order_relaxed))));
+        g.displayWaitNs = 0;
         prof.queueNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
             frameWorkStartedAt - pendingFrame.queuedAt).count();
         AHardwareBuffer *ahb = pendingFrame.ahb;
@@ -2186,7 +2201,7 @@ void workerThread() {
                 adaptivePositions = planAdaptive(adaptiveHz, g.outputs.size(), frameGapNs, adaptiveReal);
             try {
                 if (g.lsfg4)
-                    LSFG_4_0::present(adaptive ? adaptivePositions : generatedPositions());
+                    LSFG_4_0::present(adaptive ? adaptivePositions : generatedPositions(outputCount));
                 else if (g.performanceMode)
                     LSFG_3_1P::presentContext(g.framegenCtxId, /*inSem*/ -1, outSems);
                 else
@@ -2340,7 +2355,7 @@ void workerThread() {
                 // the floor on captureInterval is (multiplier+1) * 1e9 / cap.
                 const int capHz = g.targetFpsCapHz.load(std::memory_order_relaxed);
                 if (capHz > 0) {
-                    const int framesPerPair = g.multiplier + 1;
+                    const int framesPerPair = static_cast<int>(outputCount) + 1;
                     const double capFloorNs =
                         static_cast<double>(framesPerPair) * 1'000'000'000.0
                         / static_cast<double>(capHz);
@@ -2369,7 +2384,7 @@ void workerThread() {
             prevCaptureTimestampNs = pendingFrame.captureTimestampNs;
             havePrevCaptureTimestamp = pendingFrame.captureTimestampNs > 0;
 
-            size_t generatedShown = g.outputs.size();
+            size_t generatedShown = outputCount;
 
             // Two seconds without a report: this phone doesn't send them, so go by the display's
             // refresh signal instead.
@@ -2400,7 +2415,7 @@ void workerThread() {
                             + static_cast<int64_t>(adaptivePositions[i] * static_cast<double>(span)), false});
                     if (adaptiveReal) plan.push_back({&g.inSlot[newSlot], captureNs, true});
                 } else if (span > 0) {
-                    const auto n = static_cast<int64_t>(g.outputs.size());
+                    const auto n = static_cast<int64_t>(outputCount);
                     int64_t step = span / (n + 1);
                     if (generatedHold().count() > 0 && g.refreshNs > 0) step = std::min(step, g.refreshNs);
                     for (int64_t i = 0; i < n; ++i)
@@ -2421,7 +2436,12 @@ void workerThread() {
                 const int64_t source = g.sourceIntervalNs.load(std::memory_order_relaxed);
                 const int64_t busy = plan.back().contentNs - plan.front().contentNs
                     + g.workNs.load(std::memory_order_relaxed) * 11 / 10;
-                filled = source > 0 && busy > source;
+                // Planning moments needs a refresh to spare. Without one, every frame that comes a
+                // little late loses its place, and more get lost than the planning gains.
+                const auto frames = adaptive
+                    ? static_cast<double>(source) * adaptiveHz / 1e9 : static_cast<double>(outputCount + 1);
+                const double refreshes = static_cast<double>(source) / static_cast<double>(std::max<int64_t>(1, g.refreshNs));
+                filled = source > 0 && (busy > source || refreshes < frames + 0.5);
             }
             g.steadyNotNeeded.store(filled, std::memory_order_relaxed);
             // The Smooth preset and an output limit do their own spacing.
@@ -2501,7 +2521,7 @@ void workerThread() {
                 const auto source = std::chrono::nanoseconds(
                     g.sourceIntervalNs.load(std::memory_order_relaxed));
                 if (lowDelay && source.count() > 0 && interval > source) interval = source;
-                const auto slotCount = static_cast<int64_t>(g.outputs.size() + 1);
+                const auto slotCount = static_cast<int64_t>(outputCount + 1);
                 auto gap = interval / slotCount;
                 const auto hold = generatedHold();
                 if (lowDelay && hold.count() > 0 && gap > hold) gap = hold;
@@ -2509,7 +2529,13 @@ void workerThread() {
                     const auto left = captureInterval - (State::Clock::now() - frameWorkStartedAt);
                     gap = std::max(left, State::Clock::duration::zero()) / slotCount;
                 }
-                for (size_t i = 0; i < g.outputs.size(); ++i) {
+                for (size_t i = 0; i < outputCount; ++i) {
+                    // Frames are waiting in front of the display. When it is exactly as fast as
+                    // the output, they would keep doing so and delay everything after them.
+                    if (lowDelay && g.clock.piledUp(steadyNowNs())) {
+                        --generatedShown;
+                        continue;
+                    }
                     describe(i, 0, false);
                     timedBlit(g.outputs[i]);
                     const auto posted = State::Clock::now();
@@ -2522,10 +2548,10 @@ void workerThread() {
                     }
                 }
                 // End on the real frame, so fast motion is re-anchored to what the game drew.
-                describe(g.outputs.size(), 0, false);
+                describe(outputCount, 0, false);
                 timedBlit(g.inSlot[newSlot]);
             } else {
-                for (auto &o : g.outputs) timedBlit(o);
+                for (size_t i = 0; i < outputCount; ++i) timedBlit(g.outputs[i]);
                 timedBlit(g.inSlot[newSlot]);
             }
 
@@ -2548,7 +2574,8 @@ void workerThread() {
             prof.totalNs    += std::chrono::duration_cast<ns>(tFrameEnd - frameWorkStartedAt).count();
             {
                 const int64_t work = std::chrono::duration_cast<ns>(
-                    tWaitIdleDone - frameWorkStartedAt).count() + blitWorkNsThisFrame;
+                    tWaitIdleDone - frameWorkStartedAt).count()
+                    + std::max<int64_t>(0, blitWorkNsThisFrame - g.displayWaitNs);
                 const int64_t old = g.workNs.load(std::memory_order_relaxed);
                 g.workNs.store(old == 0 ? work : old + (work - old) / 8, std::memory_order_relaxed);
             }
@@ -2572,7 +2599,7 @@ void workerThread() {
                      avgLatencyMs,
                      static_cast<unsigned long long>(hits),
                      static_cast<unsigned long long>(misses),
-                     g.multiplier);
+                     g.multiplier.load());
                 // Publish the closed window so the benchmark JNI getter can
                 // surface segment averages without scraping logcat.
                 g.profileSnapshotCopyNs.store(prof.copyNs, std::memory_order_relaxed);
@@ -2788,7 +2815,7 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     // ANativeWindow's single-producer rule. The first blitOutputToWindow
     // call after LSFG mode is live builds it lazily.
     LOGW("Render loop initialised: capture=%ux%u render=%ux%u totalMult=%dx (gen=%d extra) flowScale=%.2f(internal=%.2f) model=%d hdr=%d perf=%d npu=%d cpu=%d gpu=%d ctxId=%d",
-         cfg.width, cfg.height, renderW, renderH, totalMult, g.multiplier,
+         cfg.width, cfg.height, renderW, renderH, totalMult, g.multiplier.load(),
          userFlow, g.flowScale, g.activeModel.load(std::memory_order_relaxed),
          (int)g.hdr, (int)g.performanceMode, (int)g.npuPostProcessing,
          (int)g.cpuPostProcessing, (int)g.gpuPostProcessing, g.framegenCtxId);
@@ -2806,8 +2833,9 @@ std::string getEngineStatus() {
         ? (g.lsfg4Fp16.load(std::memory_order_relaxed) ? "LSFG 4 FP16" : "LSFG 4 FP32")
         : model == 32 ? "LSFG 3.1 performance" : "LSFG 3.1";
     char buf[96];
-    std::snprintf(buf, sizeof(buf), " · flow %.2f · x%d", 1.0 / static_cast<double>(g.flowScale), g.multiplier + 1);
+    std::snprintf(buf, sizeof(buf), " · flow %.2f · x%d", 1.0 / static_cast<double>(g.flowScale), g.multiplier.load() + 1);
     s += buf;
+    if (const int hz = g.refreshHz.load(std::memory_order_relaxed); hz > 0) s += " · " + std::to_string(hz) + " Hz";
     if (LSFG::GpuPriority::granted.load()) s += " · priority";
     if (const int hz = g.adaptiveHz.load(std::memory_order_relaxed); hz > 0 && model == 40) s += " · adaptive " + std::to_string(hz);
     else if (model == 40 && g.cleanMotion.load(std::memory_order_relaxed)) s += " · clean";
@@ -3155,6 +3183,14 @@ std::string getTextFixStatus() {
     std::snprintf(buf, sizeof(buf), "Working on %.1f%% of the screen (%.1f ms to find text).",
                   static_cast<double>(t.covered) * 100, static_cast<double>(t.findMs));
     return buf;
+}
+
+bool setMultiplierNow(int multiplier) {
+    std::lock_guard<std::mutex> lock(g.mu);
+    const int generated = multiplier - 1;
+    if (!g.initialized || !g.lsfg4 || generated < 1 || generated > static_cast<int>(g.outputs.size())) return false;
+    g.multiplier.store(generated, std::memory_order_relaxed);
+    return true;
 }
 
 void setAdaptiveTarget(int hz) {

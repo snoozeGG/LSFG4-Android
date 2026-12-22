@@ -284,6 +284,10 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_lsfg_android_session_NativeBridge_setCleanMotion(JNIEnv *, jobject, jboolean enabled) {
     lsfg_android::setCleanMotion(enabled == JNI_TRUE);
 }
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_lsfg_android_session_NativeBridge_setMultiplierNow(JNIEnv *, jobject, jint multiplier) {
+    return lsfg_android::setMultiplierNow(multiplier) ? JNI_TRUE : JNI_FALSE;
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_lsfg_android_session_NativeBridge_setTextFix(JNIEnv *, jobject, jboolean enabled) {
     lsfg_android::setTextFix(enabled == JNI_TRUE);

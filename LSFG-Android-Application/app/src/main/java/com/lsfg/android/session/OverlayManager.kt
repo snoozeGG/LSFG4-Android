@@ -57,6 +57,7 @@ import kotlin.math.roundToInt
 class OverlayManager(private val ctx: Context) {
 
     private var root: FrameLayout? = null
+    private var gameShown = false
     private var touchLimitObserver: android.database.ContentObserver? = null
     private var touchModeWatcher: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var controllerWatcher: InputManager.InputDeviceListener? = null
@@ -190,6 +191,9 @@ class OverlayManager(private val ctx: Context) {
             x = 0
             y = 0
             alpha = overlayAlpha(useTrusted, prefs.touchMode)
+            // Phones often drop to 60 Hz in a game. Asking on the Surface alone does nothing here,
+            // because it belongs to a TextureView and not to a layer of its own.
+            if (prefs.vsyncAlignmentEnabled) preferredRefreshRate = requestedRefreshRateHz
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -416,7 +420,7 @@ class OverlayManager(private val ctx: Context) {
         val applyTouchMode = { on: Boolean ->
             SolidTouch.update(ctx)
             val lp = layout.layoutParams as? WindowManager.LayoutParams
-            val alpha = overlayAlpha(useTrusted, on)
+            val alpha = if (gameShown) 0f else overlayAlpha(useTrusted, on)
             if (lp != null && root === layout && layout.isAttachedToWindow && lp.alpha != alpha) {
                 lp.alpha = alpha
                 runCatching { wm.updateViewLayout(layout, lp) }
@@ -653,6 +657,20 @@ class OverlayManager(private val ctx: Context) {
      * overlay is exempt. The cost of staying under the limit is that the game shows through faintly.
      * [SolidTouch] raises the limit to 1 while it is on.
      */
+    /**
+     * Makes the overlay invisible while the engine restarts, so the game itself is seen instead
+     * of the last frame standing still. Can be called from any thread.
+     */
+    fun showGame(show: Boolean) = Handler(Looper.getMainLooper()).post {
+        gameShown = show
+        val r = root ?: return@post
+        val lp = r.layoutParams as? WindowManager.LayoutParams ?: return@post
+        val trusted = lp.type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        lp.alpha = if (show) 0f else overlayAlpha(trusted, LsfgPreferences(ctx).load().touchMode)
+        if (r.isAttachedToWindow) runCatching { hostWindowManager?.updateViewLayout(r, lp) }
+            .onFailure { Log.w(TAG, "showGame failed", it) }
+    }
+
     private fun overlayAlpha(trusted: Boolean, touchMode: Boolean): Float {
         if (trusted || !touchMode || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 1.0f
         return inputManager()?.maximumObscuringOpacityForTouch ?: 0.8f

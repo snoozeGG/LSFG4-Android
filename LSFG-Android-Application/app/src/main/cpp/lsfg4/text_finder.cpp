@@ -17,6 +17,7 @@ namespace {
 constexpr int kBlock = 8;
 constexpr float kSceneMoves = .45F; // share of the scene that has to move before anything is done
 constexpr float kAroundMoves = .2F; // and share of the surroundings of a piece of text
+constexpr float kBare = .75F; // text is taken out only where at least this much right beside it moves
 constexpr float kMostCovered = .09F; // more than this is not a HUD, so leave the frame alone
 
 // Smallest or largest value of the 2*r+1 pixels around each one.
@@ -115,7 +116,9 @@ TextFinder::TextFinder(int width, int height)
         v->assign(n, 0);
     for (auto *v : {&mean_, &dev_, &sum_, &wtmp_, &wtop_, &diff_}) v->assign(n, 0);
     blockMove_.assign(static_cast<size_t>(bw_) * static_cast<size_t>(bh_), 0.F);
+    blockBare_.assign(blockMove_.size(), -1.F);
     blockOk_.assign(blockMove_.size(), 0);
+    blockText_.assign(blockMove_.size(), 0);
 }
 
 void TextFinder::box(const Bytes &in, int size, Bytes &out) {
@@ -308,6 +311,64 @@ void TextFinder::lines(const uint8_t *g, bool vertical) {
     for (ptrdiff_t i = 0; i < n; ++i) line_[static_cast<size_t>(i)] |= count_[static_cast<size_t>(i)];
 }
 
+// Text on a box that stands still needs no help: LSFG 4 sees from the text and its surroundings
+// together that nothing moves there. Without the text the box looks like empty scene, and what is
+// behind it leaks in. So words that belong together are taken out or left alone as one.
+void TextFinder::leave_boxed_text() {
+    grow_far(solid_.data(), near_.data(), w_, h_, 4);
+    std::vector<int> beside(blockMove_.size(), 0), moving(blockMove_.size(), 0);
+    std::fill(blockText_.begin(), blockText_.end(), uint8_t{0});
+    for (int y = 0; y < h_; ++y) {
+        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w_);
+        const size_t blocks = static_cast<size_t>(y / kBlock) * static_cast<size_t>(bw_);
+        for (int x = 0; x < w_; ++x) {
+            if (near_[row + static_cast<size_t>(x)] == 0) continue;
+            const size_t b = blocks + static_cast<size_t>(x / kBlock);
+            if (solid_[row + static_cast<size_t>(x)] != 0) { blockText_[b] = 1; continue; }
+            ++beside[b];
+            moving[b] += dev_[row + static_cast<size_t>(x)] > 6 * 256;
+        }
+    }
+    // Groups of blocks with text, at most one empty block apart.
+    std::vector<uint8_t> done(blockMove_.size(), 0);
+    std::vector<int> group;
+    for (int start = 0; start < bw_ * bh_; ++start) {
+        if (blockText_[static_cast<size_t>(start)] == 0 || done[static_cast<size_t>(start)] != 0) continue;
+        group.assign(1, start);
+        done[static_cast<size_t>(start)] = 1;
+        int all = 0, move = 0, known = 0;
+        float before = 0;
+        for (size_t i = 0; i < group.size(); ++i) {
+            const int bx = group[i] % bw_, by = group[i] / bw_;
+            all += beside[static_cast<size_t>(group[i])];
+            move += moving[static_cast<size_t>(group[i])];
+            if (blockBare_[static_cast<size_t>(group[i])] >= 0) {
+                before += blockBare_[static_cast<size_t>(group[i])];
+                ++known;
+            }
+            for (int y = std::max(0, by - 2); y <= std::min(bh_ - 1, by + 2); ++y)
+                for (int x = std::max(0, bx - 2); x <= std::min(bw_ - 1, bx + 2); ++x) {
+                    const int b = y * bw_ + x;
+                    if (blockText_[static_cast<size_t>(b)] == 0 || done[static_cast<size_t>(b)] != 0) continue;
+                    done[static_cast<size_t>(b)] = 1;
+                    group.push_back(b);
+                }
+        }
+        float bare = all > 0 ? static_cast<float>(move) / static_cast<float>(all) : 0.F;
+        if (known > 0) bare = before / static_cast<float>(known) + (bare - before / static_cast<float>(known)) * .2F;
+        for (int b : group) {
+            blockBare_[static_cast<size_t>(b)] = bare;
+            blockText_[static_cast<size_t>(b)] = bare >= kBare ? 2 : 1;
+        }
+    }
+    for (int y = 0; y < h_; ++y) {
+        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w_);
+        const uint8_t *t = &blockText_[static_cast<size_t>(y / kBlock) * static_cast<size_t>(bw_)];
+        for (int x = 0; x < w_; ++x)
+            if (t[x / kBlock] != 2) solid_[row + static_cast<size_t>(x)] = out_[row + static_cast<size_t>(x)] = 0;
+    }
+}
+
 const std::vector<uint8_t> &TextFinder::step(const uint8_t *g) {
     const size_t n = static_cast<size_t>(w_) * static_cast<size_t>(h_);
     const auto nothing = [&]() -> const Bytes & {
@@ -384,6 +445,11 @@ const std::vector<uint8_t> &TextFinder::step(const uint8_t *g) {
     }
     found_ = true; // out_ has something in it now, so nothing() has to clear it
     if (marked == 0 || static_cast<float>(marked) > kMostCovered * static_cast<float>(n)) return nothing();
+
+    leave_boxed_text();
+    marked = 0;
+    for (size_t i = 0; i < n; ++i) marked += out_[i];
+    if (marked == 0) return nothing();
 
     // Lines don't come and go quickly, and finding them is half the work: every other frame will do.
     linesOld_ = !linesOld_;

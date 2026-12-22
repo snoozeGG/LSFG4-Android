@@ -6,6 +6,7 @@
 #include "core/shadermodule.hpp"
 #include "core/commandbuffer.hpp"
 #include "common/exception.hpp"
+#include "common/pipeline_cache.hpp"
 
 #include <memory>
 
@@ -38,7 +39,7 @@ Pipeline::Pipeline(const Core::Device& device, const ShaderModule& shader) {
     };
     VkPipeline pipelineHandle{};
     res = vkCreateComputePipelines(device.handle(),
-        VK_NULL_HANDLE, 1, &pipelineDesc, nullptr, &pipelineHandle);
+        LSFG::PipelineCache::handle, 1, &pipelineDesc, nullptr, &pipelineHandle);
     if (res != VK_SUCCESS || !pipelineHandle)
         throw LSFG::vulkan_error(res, "Failed to create compute pipeline");
 

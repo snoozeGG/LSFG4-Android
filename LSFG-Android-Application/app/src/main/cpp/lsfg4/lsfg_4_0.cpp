@@ -8,6 +8,7 @@
 #include "text_fix.hpp"
 
 #include "common/exception.hpp"
+#include "common/pipeline_cache.hpp"
 #include "common/utils.hpp"
 #include "core/commandbuffer.hpp"
 #include "core/commandpool.hpp"
@@ -106,6 +107,7 @@ void initialize(uint64_t deviceUUID, bool isHdr, float flowScale,
     if (session) throw std::logic_error("LSFG 4 is already initialized");
     Core::Instance instance;
     const Core::Device device(instance, deviceUUID);
+    PipelineCache::open(device.handle());
     session = std::unique_ptr<Session>(new Session{
         .instance = instance,
         .vk = Vulkan{
@@ -132,6 +134,7 @@ void initialize(uint64_t deviceUUID, bool isHdr, float flowScale,
     s.fence.emplace(s.vk.device);
     submit(s, s.fence, [&](const Core::CommandBuffer &cmd) { s.graph->initialize(cmd); });
     if (!s.fence->wait(s.vk.device)) throw std::runtime_error("LSFG 4 initialization timed out");
+    PipelineCache::save(s.vk.device.handle());
 }
 
 namespace {
@@ -157,6 +160,7 @@ Session::Mode textMode(Session &s) {
                     for (auto m : {Session::Looking, Session::Fixing}) side.at(m).clear();
                 s.text = std::move(text);
                 s.looked = -1;
+                PipelineCache::save(s.vk.device.handle());
             }
             mode = s.text->update(s.looked) ? Session::Fixing : Session::Looking;
             const auto now = s.text->status();
@@ -247,6 +251,7 @@ void waitIdle() {
 void finalize() {
     if (!session) return;
     vkDeviceWaitIdle(session->vk.device.handle());
+    PipelineCache::close(session->vk.device.handle());
     session.reset();
     const std::scoped_lock lock(textMutex);
     textState = {};

@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.Surface
@@ -23,6 +24,7 @@ import com.lsfg.android.R
 import com.lsfg.android.benchmark.BenchmarkController
 import com.lsfg.android.benchmark.BenchmarkLogWriter
 import com.lsfg.android.prefs.CaptureSource
+import com.lsfg.android.prefs.LsfgConfig
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.PacingDefaults
 import java.io.File
@@ -58,6 +60,8 @@ class LsfgForegroundService : Service() {
     private var targetPkgPending: String? = null
     private var initialCaptureStarted: Boolean = false
     private var lsfgContextActive: Boolean = false
+    /** What the running engine was started with; null while it restarts. */
+    @Volatile private var engineConfig: LsfgConfig? = null
     private var lastSurface: Surface? = null
     private var lastSurfaceW: Int = 0
     private var lastSurfaceH: Int = 0
@@ -471,6 +475,7 @@ class LsfgForegroundService : Service() {
                 warnIfLsfg4FellBack(cfg.lsfg4Enabled, rc)
                 when {
                     rc == 0 -> {
+                        engineConfig = cfg
                         // Framegen active: the ImageReader path is already running;
                         // now allow frames into the native render loop.
                         lsfgContextActive = true
@@ -666,7 +671,7 @@ class LsfgForegroundService : Service() {
         dr.setInitialFrameGraphState(initialFrameGraph)
         dr.setLiveParamsListener {
             finderCancelled = true
-            if (!finderRunning) reinitLsfgContext()
+            if (!finderRunning && !applyWithoutRestart()) reinitLsfgContext()
         }
         dr.setFindSettingsListener { findSettings() }
         dr.show()
@@ -790,6 +795,21 @@ class LsfgForegroundService : Service() {
         }
     }
 
+    /** A restart takes a moment, so the multiplier and Adaptive change in place when they can. */
+    private fun applyWithoutRestart(): Boolean {
+        if (!lsfgContextActive || reinitInFlight || trialSetting != null) return false
+        val was = engineConfig ?: return false
+        val cfg = LsfgPreferences(this).load()
+        // What is left after these is part of what the engine was started with.
+        fun rest(c: LsfgConfig) = c.copy(multiplier = 2, adaptiveEnabled = false, adaptiveTargetFps = 60)
+        if (rest(was) != rest(cfg)) return false
+        if (!runCatching { NativeBridge.setMultiplierNow(cfg.engineMultiplier()) }.getOrDefault(false)) return false
+        NativeBridge.setAdaptiveTarget(if (cfg.adaptiveActive()) cfg.adaptiveTargetFps else 0)
+        engineConfig = cfg
+        LsfgLog.i(TAG, "Now x${cfg.engineMultiplier()} adaptive=${cfg.adaptiveActive()}, without a restart")
+        return true
+    }
+
     /**
      * Tear down and re-create the native LSFG context so a parameter change from
      * the live drawer (multiplier, flow scale, performance/HDR switch) actually
@@ -797,7 +817,7 @@ class LsfgForegroundService : Service() {
      * there's no in-place update path.
      *
      * Runs on a worker thread because destroyContext blocks on vkDeviceWaitIdle
-     * and initContext can take 100-300ms while it recompiles the shader chain.
+     * and initContext takes a while, seconds when the driver has to compile the shaders again.
      */
     private fun reinitLsfgContext(width: Int = lastSurfaceW, height: Int = lastSurfaceH) {
         if (shuttingDown) {
@@ -844,6 +864,8 @@ class LsfgForegroundService : Service() {
                 val cfg = trialSetting?.applyTo(stored) ?: stored
                 LsfgLog.i(TAG, "Re-init LSFG context pass=$pass ${targetW}x${targetH} multiplier=${cfg.multiplier} flowScale=${cfg.flowScale} perf=${cfg.performanceMode} hdr=${cfg.hdrMode}")
 
+                engineConfig = null
+                ov.showGame(true)
                 if (lsfgContextActive) {
                     // Stop pushing new captures BEFORE we tear down the native
                     // context. shutdownRenderLoop() joins the C++ worker which
@@ -956,8 +978,14 @@ class LsfgForegroundService : Service() {
                     activeRenderW = 0
                     activeRenderH = 0
                 }
+                if (rc == 0) engineConfig = cfg
+                // Back to our frames as soon as there are some.
+                val until = SystemClock.elapsedRealtime() + 2000
+                while (rc == 0 && !reinitRequested && !shuttingDown && SystemClock.elapsedRealtime() < until &&
+                    runCatching { NativeBridge.getPostedFrameCount() }.getOrDefault(2L) < 2L) Thread.sleep(16)
             } while (reinitRequested)
             } finally {
+                ov.showGame(false)
                 reinitInFlight = false
                 doneLatch.countDown()
             }

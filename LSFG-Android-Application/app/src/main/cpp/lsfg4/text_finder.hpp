@@ -26,6 +26,7 @@ private:
     void motion(const uint8_t *g);
     void lines(const uint8_t *g, bool vertical);
     void keep_lines_beside_text(const Bytes &weak, const Bytes &strong, int w, int h, Bytes &out);
+    void leave_boxed_text();
     void box(const Bytes &in, int size, Bytes &out); // counts set pixels, up to 15x15
 
     int w_, h_, bw_, bh_;
@@ -37,7 +38,8 @@ private:
     Bytes m8_, tmp_, tmp2_, top_, count_, near_;
     Words sum_, wtmp_, wtop_, diff_;
     std::vector<float> blockMove_;
-    std::vector<uint8_t> blockOk_;
+    std::vector<float> blockBare_;    // how much of the space around the text in a block moves
+    std::vector<uint8_t> blockOk_, blockText_;
 };
 
 } // namespace LSFG_4_0
