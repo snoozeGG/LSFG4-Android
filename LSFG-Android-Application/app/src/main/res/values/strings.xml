@@ -64,7 +64,7 @@
     <string name="param_trusted_overlay">Trusted overlay (Accessibility)</string>
     <string name="param_trusted_overlay_desc">Hosts the overlay as a trusted accessibility surface so taps reach the app underneath on strict devices (e.g. Orange Pi 5 Ultra) where they would otherwise be blocked. Trade-off: while a session is running the overlay covers the status bar and navigation bar — you cannot pull down notifications or tap home/back. Leave OFF if your device passes taps already; turn ON only when you cannot tap through. Requires the LSFG accessibility service to be enabled.</string>
     <string name="param_solid_touch">No ghosting in touch mode</string>
-    <string name="param_solid_touch_desc">Needs Shizuku or root, with any capture mode. Makes the overlay fully solid while taps still reach the game. To do that, the app lifts an Android safety limit during the session and puts it back afterwards. Until then, other apps with overlays could also let taps through, so end the session before you type passwords or pay.</string>
+    <string name="param_solid_touch_desc">Needs Shizuku or root, with any capture mode. Makes the overlay fully solid while taps still reach the game. To do that, the app lifts an Android safety limit during the session and puts it back afterwards. Until then, other apps with overlays could also let taps through, so end the session before you type passwords or pay. Some banking apps won\'t open while the developer settings Shizuku needs are on.</string>
     <string name="section_capture_mode">Capture mode</string>
     <string name="capture_mode_mediaprojection">Standard</string>
     <string name="capture_mode_shizuku">Shizuku</string>

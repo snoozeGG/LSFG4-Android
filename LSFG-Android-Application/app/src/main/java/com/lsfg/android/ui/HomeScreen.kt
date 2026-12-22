@@ -62,6 +62,7 @@ import com.lsfg.android.prefs.CaptureSource
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.session.CrashReporter
 import com.lsfg.android.session.LsfgForegroundService
+import com.lsfg.android.session.SessionSummary
 import com.lsfg.android.session.ShizukuCaptureEngine
 import com.lsfg.android.ui.components.IconBadge
 import com.lsfg.android.ui.components.LsfgCard
@@ -82,6 +83,21 @@ fun HomeScreen(nav: NavHostController) {
     var crashPreview by remember { mutableStateOf("") }
     var showCrashDetail by remember { mutableStateOf(false) }
     var shizukuPermissionRetry by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    var reporting by remember { mutableStateOf(false) }
+    if (reporting) BugReportDialog { reporting = false }
+    fun readSession() = if (LsfgForegroundService.isRunning) null
+        else SessionSummary.load(ctx)?.takeUnless { SessionSummary.isHidden(ctx, it) }
+    var lastSession by remember { mutableStateOf(readSession()) }
+    // Back from a game: the session may have ended meanwhile.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) lastSession = readSession()
+        }
+        lifecycle.addObserver(o)
+        onDispose { lifecycle.removeObserver(o) }
+    }
 
     LaunchedEffect(Unit) {
         if (CrashReporter.hasPendingCrash(ctx)) {
@@ -316,6 +332,13 @@ fun HomeScreen(nav: NavHostController) {
                 Hint("Flow scale ${"%.2f".format(state.flowScale)}. Lower is faster, higher is cleaner.")
             }
 
+            lastSession?.let { s ->
+                LastSessionCard(s, onReport = { reporting = true }, onHide = {
+                    SessionSummary.hide(ctx, s)
+                    lastSession = null
+                })
+            }
+
             LsfgCard(Modifier.fillMaxWidth()) {
                 ToggleRow(
                     icon = Icons.Filled.TouchApp,
@@ -369,6 +392,31 @@ fun HomeScreen(nav: NavHostController) {
         Column(Modifier.fillMaxSize()) {
             options(Modifier.weight(1f))
             action(Modifier)
+        }
+    }
+}
+
+@Composable
+fun LastSessionCard(s: SessionSummary, onReport: () -> Unit, onHide: () -> Unit) {
+    LsfgCard(Modifier.fillMaxWidth()) {
+        QuickLabel("Last session")
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            s.game?.let { DetailRow("Game", it) }
+            DetailRow("Length", if (s.seconds < 60) "${s.seconds} seconds" else "${s.seconds / 60} min")
+            DetailRow("Real / total fps", "${s.realFps} / ${s.totalFps}")
+            DetailRow("App latency", "${s.latencyMs} ms")
+            DetailRow("Too slow", "${s.slowPercent}% of the time")
+        }
+        Hint(
+            when {
+                s.realFps < 25 -> "The game itself ran slowly. LSFG can't change that; lowering the game's graphics may."
+                s.slowPercent >= 10 -> "The GPU fell behind at times. Try Find my settings in the in-game menu."
+                else -> "Averages while the picture was moving. Saved only on this phone."
+            },
+        )
+        Row {
+            TextButton(onClick = onReport) { Text("Report a problem") }
+            TextButton(onClick = onHide) { Text("Hide") }
         }
     }
 }

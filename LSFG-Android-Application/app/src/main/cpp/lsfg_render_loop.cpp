@@ -2629,6 +2629,9 @@ std::string getEngineStatus() {
 
 int getActiveModel() { return g.activeModel.load(std::memory_order_relaxed); }
 
+double getWorkMs() { return static_cast<double>(g.workNs.load(std::memory_order_relaxed)) / 1e6; }
+double getSourceMs() { return static_cast<double>(g.sourceIntervalNs.load(std::memory_order_relaxed)) / 1e6; }
+
 void setOutputSurface(ANativeWindow *win, uint32_t w, uint32_t h) {
     std::lock_guard<std::mutex> lock(g.mu);
     // Always tear down any prior swapchain first — it holds a VkSurfaceKHR

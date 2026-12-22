@@ -102,6 +102,10 @@ object NativeBridge {
     /** Model, precision and whether the GPU keeps up, for the FPS counter. */
     external fun getEngineStatus(): String
 
+    /** Average ms of engine work per real frame, and between the game's frames. 0 until known. */
+    external fun getWorkMs(): Double
+    external fun getSourceMs(): Double
+
     /** True only when NNAPI reports a dedicated accelerator device, not CPU/GPU fallback. */
     external fun isNpuAvailable(): Boolean
 

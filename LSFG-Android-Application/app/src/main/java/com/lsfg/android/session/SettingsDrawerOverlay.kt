@@ -114,6 +114,10 @@ class SettingsDrawerOverlay(
     private var shortcutSeen = false
     private var shortcutHint: TextView? = null
     private var solidTouchHint: TextView? = null
+    private var lowFpsHint: TextView? = null
+    private var lowFpsSource: () -> Int = { 0 }
+    private var findSettings: (() -> Unit)? = null
+    private var foundSettings: SettingsFinder.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fadeIcon = Runnable { animateIconAlpha(iconRestAlpha * IDLE_ALPHA_FACTOR) }
     private val iconCheck = object : Runnable {
@@ -121,6 +125,7 @@ class SettingsDrawerOverlay(
             updateIconHidden()
             SolidTouch.retry(ctx)
             solidTouchHint?.text = SolidTouch.status(ctx)
+            refreshLowFpsHint()
             mainHandler.postDelayed(this, 2000)
         }
     }
@@ -187,6 +192,23 @@ class SettingsDrawerOverlay(
     fun setFpsCounterListener(l: FpsCounterListener) { fpsCounterListener = l }
     fun setFrameGraphListener(l: FrameGraphListener) { frameGraphListener = l }
     fun setLiveParamsListener(l: LiveParamsListener) { liveParamsListener = l }
+    fun setFindSettingsListener(l: () -> Unit) { findSettings = l }
+    fun setLowFpsSource(source: () -> Int) { lowFpsSource = source }
+
+    /** Puts the outcome of Find my settings in the menu. */
+    fun showFoundSettings(r: SettingsFinder.Result) {
+        foundSettings = r
+        rebuildPanel()
+    }
+
+    private fun refreshLowFpsHint() {
+        val fps = lowFpsSource()
+        lowFpsHint?.apply {
+            visibility = if (fps > 0) View.VISIBLE else View.GONE
+            text = "This game runs at about $fps fps. LSFG can smooth it, but not speed it up. Lowering the game's graphics or resolution may help."
+        }
+    }
+
     fun setInitialFpsCounterState(enabled: Boolean) { initialFpsCounter = enabled }
     fun setInitialFrameGraphState(enabled: Boolean) { initialFrameGraph = enabled }
 
@@ -433,6 +455,9 @@ class SettingsDrawerOverlay(
         }.also { frameGenSwitch = (it as LinearLayout).getChildAt(1) as Switch })
         frameGenSection.addView(hint("Hold the floating icon to pause or resume."))
 
+        frameGenSection.addView(hint("").also { lowFpsHint = it })
+        refreshLowFpsHint()
+
         frameGenSection.addView(miniHeader("Presets"))
         frameGenSection.addView(actionChipRow(QuickPreset.values().map { it.label }) { i ->
             val preset = QuickPreset.values()[i]
@@ -443,6 +468,31 @@ class SettingsDrawerOverlay(
             rebuildPanel()
             Toast.makeText(ctx, "${preset.label} preset", Toast.LENGTH_SHORT).show()
         })
+
+        val found = foundSettings
+        if (found is SettingsFinder.Result.Found) {
+            frameGenSection.addView(hint(SettingsFinder.text(found)))
+            frameGenSection.addView(actionChipRow(listOf("Use these", "Not now")) { i ->
+                foundSettings = null
+                if (i == 0) {
+                    Log.i(TAG, "live: found settings=${found.setting}")
+                    prefs.setModel(if (found.setting.lsfg4) Model.Lsfg4 else Model.Fast31)
+                    prefs.setFlowScale(found.setting.flowScale)
+                    liveParamsListener?.onParamsChanged()
+                }
+                rebuildPanel()
+            })
+        } else {
+            frameGenSection.addView(actionChipRow(listOf("Find my settings")) {
+                foundSettings = null
+                animateTo(0f)
+                findSettings?.invoke()
+            })
+            frameGenSection.addView(hint(
+                found?.let { SettingsFinder.text(it) }
+                    ?: "Tries a few settings in this game for up to 30 seconds. The picture can stutter meanwhile.",
+            ))
+        }
 
         val lsfg4Available = DllReport.load(File(ctx.filesDir, "spirv"))?.lsfg40Translated == true
         frameGenSection.addView(segmentedRow(
@@ -683,6 +733,11 @@ class SettingsDrawerOverlay(
             initial = initial.fpsCounterCorner,
             options = ScreenCorner.values().map { it to it.label.replace(" ", "\n") },
         ) { prefs.setFpsCounterCorner(it) })
+        hudSection.addView(switchRow(
+            label = "Low fps notice",
+            initial = prefs.lowFpsNotice(),
+        ) { prefs.setLowFpsNotice(it) })
+        hudSection.addView(hint("One short line, once per session, when the game itself stays under 25 fps."))
         if (entryMode == OverlayMode.ICON_BUTTON) buildIconControls(hudSection, prefs, initial)
         hudSection.addView(switchRow(
             label = "Frame pacing graph",

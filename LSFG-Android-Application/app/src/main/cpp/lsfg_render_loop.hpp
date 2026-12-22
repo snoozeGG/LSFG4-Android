@@ -181,6 +181,10 @@ double getAverageLatencyMs();
 // The model that is really running: 0 none, 31 LSFG 3.1, 32 LSFG 3.1 performance, 40 LSFG 4.
 int getActiveModel();
 
+// Averages in ms: the engine's work per real frame, and the time between the game's frames. 0 until known.
+double getWorkMs();
+double getSourceMs();
+
 // One line for the HUD: model, precision, time per real frame, and whether the GPU keeps up.
 std::string getEngineStatus();
 

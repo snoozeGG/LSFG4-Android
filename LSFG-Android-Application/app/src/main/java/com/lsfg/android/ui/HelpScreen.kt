@@ -2,7 +2,6 @@ package com.lsfg.android.ui
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +22,10 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -40,9 +43,11 @@ private val steps = listOf(
     "Connect a controller. Touch mode then turns off and frames are clean.",
     "Press Start. When Android asks, share only the game.",
     "Tap the chicken in the game to change settings or end the session.",
+    "Not sure what to pick? Tap Find my settings in that menu, then keep moving in the game while it tests.",
 )
 
 private val issues = listOf(
+    "The game itself is slow" to "LSFG adds frames between the game's own. It can't raise a game that only reaches 15 or 20 fps. Lower the game's graphics or resolution first.",
     "Ghosting" to "Touch mode lets the live game show through the overlay, so moving things look doubled. Use a controller, or turn on No ghosting in touch mode (Settings > Overlay and touch), which needs Shizuku or root.",
     "Artifacts in fast motion" to "Quick turns can smear, more so at a low frame rate. Raise Motion detail if your GPU has time to spare.",
     "Total fps lower than real fps" to "The GPU can't keep up. Lower Motion detail, use 2×, or switch to 3.1 Fast.",
@@ -78,11 +83,9 @@ fun HelpScreen(nav: NavHostController) {
             }
         }
         if (BuildConfig.REPO_URL.isNotEmpty()) {
-            NavRow(Icons.Filled.BugReport, "Report a bug", "Opens the Issues page on GitHub") {
-                val i = Intent(Intent.ACTION_VIEW, Uri.parse("${BuildConfig.REPO_URL}/issues/new/choose"))
-                runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    .onFailure { Toast.makeText(ctx, "No browser found", Toast.LENGTH_SHORT).show() }
-            }
+            var reporting by remember { mutableStateOf(false) }
+            NavRow(Icons.Filled.BugReport, "Report a problem", "Fills in your phone and last session on GitHub") { reporting = true }
+            if (reporting) BugReportDialog { reporting = false }
         }
         NavRow(Icons.Filled.Share, "Share the log", "Attach it to your bug report") { shareLog(ctx) }
         NavRow(Icons.Filled.Speed, "Benchmark", "See how fast your phone generates frames") { nav.navigate(Routes.BENCHMARK) }

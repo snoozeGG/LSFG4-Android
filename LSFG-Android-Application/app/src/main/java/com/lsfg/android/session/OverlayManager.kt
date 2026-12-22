@@ -64,6 +64,7 @@ class OverlayManager(private val ctx: Context) {
     private var producerSurface: Surface? = null
     private var hostWindowManager: WindowManager? = null
     private var fpsView: TextView? = null
+    private var noticeView: TextView? = null
     @Volatile private var fpsStyle = com.lsfg.android.prefs.FpsCounterStyle.DETAILED
     private var fpsCorner = com.lsfg.android.prefs.ScreenCorner.TOP_LEFT
     private var fpsWatcher: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -374,6 +375,31 @@ class OverlayManager(private val ctx: Context) {
                 topMargin = (metrics.density * 4f).toInt()
             },
         )
+        // A line that comes and goes by itself. The overlay takes no touches, so it can't get in the way.
+        val noticeText = TextView(ctx).apply {
+            setTextColor(0xE6FFFFFF.toInt())
+            textSize = 12f
+            gravity = Gravity.CENTER
+            maxWidth = (metrics.density * 360f).toInt()
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = metrics.density * 14f
+                setColor(0x80000000.toInt())
+            }
+            val padH = (metrics.density * 14f).toInt()
+            val padV = (metrics.density * 6f).toInt()
+            setPadding(padH, padV, padH, padV)
+            alpha = 0f
+            visibility = View.GONE
+        }
+        layout.addView(
+            noticeText,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            ).apply { bottomMargin = (metrics.density * 20f).toInt() },
+        )
+        noticeView = noticeText
         val benchWidthPx = (metrics.density * 320f).toInt()
         layout.addView(
             benchPanel,
@@ -544,6 +570,19 @@ class OverlayManager(private val ctx: Context) {
         }
     }
 
+    /** Fades in one line at the bottom, and out again after [ms]. */
+    fun showNotice(text: String, ms: Long = 5000L) {
+        val v = noticeView ?: return
+        v.post {
+            v.animate().cancel()
+            v.text = text
+            v.visibility = View.VISIBLE
+            v.animate().alpha(1f).setStartDelay(0L).setDuration(400L).withEndAction {
+                v.animate().alpha(0f).setStartDelay(ms).setDuration(600L).withEndAction { v.visibility = View.GONE }.start()
+            }.start()
+        }
+    }
+
     fun setFrameGraphVisible(visible: Boolean) {
         val g = graphView ?: return
         g.post {
@@ -629,6 +668,8 @@ class OverlayManager(private val ctx: Context) {
         root = null
         textureView = null
         fpsView = null
+        noticeView?.animate()?.cancel()
+        noticeView = null
         graphView = null
         benchmarkPanel = null
         benchmarkLabel = null

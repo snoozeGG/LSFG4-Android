@@ -93,6 +93,14 @@ class LsfgForegroundService : Service() {
     private var shuttingDown: Boolean = false
     @Volatile
     private var pendingFpsCounter: Boolean = false
+    private var monitor: SessionMonitor? = null
+    /** Set while Find my settings tries one; the stored settings aren't touched. */
+    @Volatile
+    private var trialSetting: SettingsFinder.Setting? = null
+    @Volatile
+    private var finderRunning: Boolean = false
+    @Volatile
+    private var finderCancelled: Boolean = false
     @Volatile
     private var benchmarkRequested: Boolean = false
     @Volatile
@@ -185,6 +193,9 @@ class LsfgForegroundService : Service() {
         // images — SIGSEGV on the next access. This was the "stop overlay
         // crashes when settings stop applying" symptom.
         shuttingDown = true
+        finderCancelled = true
+        monitor?.stop()
+        monitor = null
         isRunning = false
         SessionTileService.refresh(this)
         // Per-game settings: keep what the user changed during play for next time.
@@ -607,6 +618,7 @@ class LsfgForegroundService : Service() {
         val dr = SettingsDrawerOverlay(this, overlayMode)
         dr.setBypassListener { bypass ->
             LsfgLog.i(TAG, "frameGenBypass=$bypass")
+            finderCancelled = true
             capture?.frameGenBypass = bypass
             runCatching { NativeBridge.setBypass(bypass) }
                 .onFailure { LsfgLog.w(TAG, "setBypass failed", it) }
@@ -651,10 +663,128 @@ class LsfgForegroundService : Service() {
         dr.setInitialFpsCounterState(effectiveFpsCounter)
         dr.setInitialFrameGraphState(initialFrameGraph)
         dr.setLiveParamsListener {
-            reinitLsfgContext()
+            finderCancelled = true
+            if (!finderRunning) reinitLsfgContext()
         }
+        dr.setFindSettingsListener { findSettings() }
         dr.show()
         drawer = dr
+        monitor?.stop()
+        monitor = null
+        if (!benchmarkRequested) {
+            monitor = SessionMonitor(
+                this, targetPkg,
+                counts = { !finderRunning && LsfgPreferences(this).load().lsfgEnabled },
+                onLowFps = { fps -> overlay?.showNotice("Game running at about $fps fps. LSFG can't raise that.") },
+            ).also {
+                it.start()
+                dr.setLowFpsSource { monitor?.lowFps ?: 0 }
+            }
+        }
+    }
+
+    /** Tries settings in the running game; the menu offers the result. Main thread. */
+    private fun findSettings() {
+        if (finderRunning || shuttingDown || benchmarkRequested) return
+        val ov = overlay ?: return
+        if (!lsfgContextActive || activeRenderW == 0) {
+            ov.showNotice("Frame generation isn't running, so there is nothing to measure.")
+            return
+        }
+        if (!LsfgPreferences(this).load().lsfgEnabled) {
+            ov.showNotice("Frame generation is paused. Hold the icon to resume, then try again.")
+            return
+        }
+        finderCancelled = false
+        finderRunning = true
+        ov.setBenchmarkProgressVisible(true)
+        Thread({
+            val result = runCatching { SettingsFinder(finderHooks(ov)).run() }
+                .onFailure { LsfgLog.w(TAG, "find settings failed", it) }
+                .getOrDefault(SettingsFinder.Result.Cancelled)
+            LsfgLog.i(TAG, "find settings: $result")
+            mainHandler.post {
+                trialSetting = null
+                finderRunning = false
+                if (shuttingDown) return@post
+                ov.setBenchmarkProgressVisible(false)
+                // Paused or resumed by the user in the meantime: that choice wins.
+                applyBypass(!LsfgPreferences(this).load().lsfgEnabled)
+                reinitLsfgContext()
+                drawer?.showFoundSettings(result)
+                ov.showNotice(
+                    if (result is SettingsFinder.Result.Found)
+                        "Best here: ${result.setting.model}, ${result.setting.detail}. Open the menu to use it."
+                    else SettingsFinder.text(result),
+                )
+            }
+        }, "lsfg-find-settings").start()
+    }
+
+    private fun applyBypass(on: Boolean) {
+        capture?.frameGenBypass = on
+        runCatching { NativeBridge.setBypass(on) }.onFailure { LsfgLog.w(TAG, "setBypass failed", it) }
+    }
+
+    private fun finderHooks(ov: OverlayManager) = object : SettingsFinder.Hooks {
+        override val lsfg4Available =
+            DllReport.load(File(filesDir, "spirv"))?.lsfg40Translated == true
+
+        override fun cancelled() = finderCancelled || shuttingDown
+
+        override fun baseline(progress: Int): SettingsFinder.Measured? {
+            applyBypass(true)
+            val m = watch("Finding settings. Keep moving in the game", settleMs = 1000L)
+            if (!cancelled()) applyBypass(false)
+            return m
+        }
+
+        override fun measure(s: SettingsFinder.Setting, progress: Int): SettingsFinder.Measured? {
+            trialSetting = s
+            val started = CountDownLatch(1)
+            mainHandler.post {
+                if (!cancelled()) reinitLsfgContext()
+                started.countDown()
+            }
+            started.await(2, TimeUnit.SECONDS)
+            val until = android.os.SystemClock.elapsedRealtime() + 6000L
+            while (reinitInFlight && !cancelled() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(50)
+            if (reinitInFlight) return null
+            val running = NativeBridge.getActiveModel()
+            if (running != if (s.lsfg4) 40 else 32) return null
+            return watch("Trying ${s.model}, ${s.detail}. Keep moving", settleMs = 2000L)
+        }
+
+        /** Waits for the numbers to settle, then averages them over a few seconds. */
+        private fun watch(label: String, settleMs: Long): SettingsFinder.Measured? {
+            val begin = android.os.SystemClock.elapsedRealtime()
+            val total = settleMs + 4000L
+            var unique = -1L
+            var from = 0L
+            var work = 0.0
+            var samples = 0
+            while (true) {
+                if (cancelled()) return null
+                val now = android.os.SystemClock.elapsedRealtime()
+                val elapsed = now - begin
+                ov.updateBenchmarkProgress(label, elapsed, total)
+                if (elapsed >= settleMs) {
+                    if (unique < 0) {
+                        unique = NativeBridge.getUniqueCaptureCount()
+                        from = now
+                    }
+                    work += NativeBridge.getWorkMs()
+                    samples++
+                }
+                if (elapsed >= total) {
+                    val frames = NativeBridge.getUniqueCaptureCount() - unique
+                    // The screen turned and the engine restarted: the count started over.
+                    if (frames < 0) return null
+                    return SettingsFinder.Measured(frames * 1000.0 / (now - from), work / samples)
+                }
+                Thread.sleep(200)
+            }
+        }
     }
 
     /**
@@ -707,7 +837,8 @@ class LsfgForegroundService : Service() {
                 val targetH = pendingReinitH.takeIf { it > 0 } ?: height
                 pendingReinitW = 0
                 pendingReinitH = 0
-                val cfg = LsfgPreferences(this).load()
+                val stored = LsfgPreferences(this).load()
+                val cfg = trialSetting?.applyTo(stored) ?: stored
                 LsfgLog.i(TAG, "Re-init LSFG context pass=$pass ${targetW}x${targetH} multiplier=${cfg.multiplier} flowScale=${cfg.flowScale} perf=${cfg.performanceMode} hdr=${cfg.hdrMode}")
 
                 if (lsfgContextActive) {

@@ -540,6 +540,10 @@ class LsfgPreferences(ctx: Context) {
     fun touchModeOn(): Boolean =
         prefs.getBoolean(KEY_TOUCH_MODE, !com.lsfg.android.session.Controllers.connected())
 
+    /** One short line during a game that runs slowly by itself. */
+    fun lowFpsNotice(): Boolean = prefs.getBoolean(KEY_LOW_FPS_NOTICE, true)
+    fun setLowFpsNotice(value: Boolean) = prefs.edit().putBoolean(KEY_LOW_FPS_NOTICE, value).apply()
+
     /** Touch mode without ghosting, through Shizuku or root. */
     fun solidTouch(): Boolean = prefs.getBoolean(KEY_SOLID_TOUCH, false)
     fun setSolidTouch(value: Boolean) = prefs.edit().putBoolean(KEY_SOLID_TOUCH, value).commit()
@@ -588,6 +592,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FPS_CORNER = "fps_counter_corner"
         private const val KEY_PER_GAME = "per_game_settings"
         private const val KEY_SHORTCUT_SEEN = "shortcut_seen"
+        private const val KEY_LOW_FPS_NOTICE = "low_fps_notice"
         private const val KEY_SOLID_TOUCH = "solid_touch"
         private const val KEY_TOUCH_LIMIT = "touch_limit_to_restore"
         private const val KEY_DLL_URI = "dll_uri"

@@ -142,6 +142,16 @@ Java_com_lsfg_android_session_NativeBridge_getEngineStatus(JNIEnv *env, jobject 
     return env->NewStringUTF(lsfg_android::getEngineStatus().c_str());
 }
 
+extern "C" JNIEXPORT jdouble JNICALL
+Java_com_lsfg_android_session_NativeBridge_getWorkMs(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return lsfg_android::getWorkMs();
+}
+
+extern "C" JNIEXPORT jdouble JNICALL
+Java_com_lsfg_android_session_NativeBridge_getSourceMs(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return lsfg_android::getSourceMs();
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_lsfg_android_session_NativeBridge_getActiveModel(JNIEnv * /*env*/, jobject /*thiz*/) {
     return lsfg_android::getActiveModel();

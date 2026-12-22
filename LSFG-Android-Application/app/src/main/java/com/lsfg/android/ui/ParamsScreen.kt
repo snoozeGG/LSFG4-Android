@@ -654,6 +654,18 @@ fun OverlayDisplayScreen(nav: NavHostController) {
                 },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            var lowFpsNotice by remember { mutableStateOf(prefs.lowFpsNotice()) }
+            ToggleRow(
+                icon = Icons.Filled.Speed,
+                title = "Low fps notice",
+                description = "One short line, once per session, when the game itself stays under 25 fps.",
+                checked = lowFpsNotice,
+                onCheckedChange = {
+                    prefs.setLowFpsNotice(it)
+                    lowFpsNotice = it
+                },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ToggleRow(
                 icon = Icons.AutoMirrored.Filled.ShowChart,
                 title = stringResource(R.string.param_frame_graph),
