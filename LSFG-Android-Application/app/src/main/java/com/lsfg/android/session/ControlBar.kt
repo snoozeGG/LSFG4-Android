@@ -42,8 +42,9 @@ import com.lsfg.android.ui.components.setModel
 import java.io.File
 
 /**
- * The in-game menu: a slim bar with the settings people change while watching the picture, and a
- * panel above it with everything else. On a narrow screen the bar becomes a small card.
+ * The in-game menu: a short bar with the values people change while watching the picture. A tap on
+ * one opens just its slider or choices above the bar, and the last button opens everything else.
+ * On a narrow screen the bar becomes a small card.
  *
  * The modern of the two styles; the original one is [SideMenu].
  */
@@ -54,17 +55,17 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
     private val prefs = LsfgPreferences(ctx)
     private val handler = Handler(Looper.getMainLooper())
     private var optionsOpen = false
-    private var modelsOpen = false
-    private var modelsCard: View? = null
-    private var modelButton: TextView? = null
+    /** What is open above the bar, one at a time and never together with all options. */
+    private enum class Tool { RATE, DETAIL, MODEL }
+    private var tool: Tool? = null
+    private val toolCards = HashMap<Tool, View>()
+    private val toolItems = HashMap<Tool, Item>()
     private var tab = Tab.GENERAL
     private var askingFinder = false
     private var found: SettingsFinder.Result? = null
 
     private var space = InGameMenu.Space(0, 0)
     private var wide = true
-    /** A small phone held sideways has no room for everything in one row. */
-    private val twoRows get() = wide && space.width / density() < ONE_ROW_DP * textScale().coerceAtLeast(1f)
     private var optionsCard: View? = null
     private var optionsButton: ImageView? = null
     private var tabStrip: LinearLayout? = null
@@ -87,9 +88,9 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         wide = space.width / density() >= WIDE_DP
         live.clear()
         val cfg = prefs.load()
+        val usable = usable()
         val column = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            isClickable = true // taps on the gaps don't close the menu
             clipToPadding = false
             clipChildren = false
         }
@@ -97,30 +98,30 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         options.visibility = if (optionsOpen) View.VISIBLE else View.GONE
         optionsCard = options
         if (wide) {
+            toolCards.clear()
+            toolItems.clear()
             val bar = wideBar(cfg)
-            val models = modelChoices(cfg, withNotes = true)
-            models.visibility = if (modelsOpen) View.VISIBLE else View.GONE
-            modelsCard = models
-            val gap = View(ctx).apply { visibility = if (optionsOpen || modelsOpen) View.VISIBLE else View.GONE }
+            val cards = Tool.values().map { t -> toolCards.getValue(t).apply { visibility = if (tool == t) View.VISIBLE else View.GONE } }
+            val gap = View(ctx).apply { visibility = if (optionsOpen || tool != null) View.VISIBLE else View.GONE }
             gapView = gap
-            val parts = listOf(options, models, gap, bar).let { if (space.atTop) it.reversed() else it }
+            val parts = (listOf(options) + cards + listOf(gap, bar)).let { if (space.atTop) it.reversed() else it }
             for (p in parts) column.addView(p, when (p) {
                 gap -> LinearLayout.LayoutParams(MATCH, dp(6))
-                models -> LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.END }
-                else -> LinearLayout.LayoutParams(MATCH, WRAP)
+                options -> LinearLayout.LayoutParams(MATCH, WRAP)
+                toolCards[Tool.RATE], toolCards[Tool.DETAIL] -> LinearLayout.LayoutParams(minOf(usable, dp(520)), dp(56)).apply { gravity = Gravity.CENTER_HORIZONTAL }
+                else -> LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL }
             })
+            for (t in Tool.values()) toolItems[t]?.light(t == tool)
         } else {
             gapView = null
-            modelsCard = null
-            modelButton = null
             column.background = card(28)
+            column.isClickable = true
             column.setPadding(dp(18), dp(8), dp(18), dp(14))
             val bar = narrowBar(cfg)
             for (p in if (space.atTop) listOf(bar, options) else listOf(options, bar)) column.addView(p, LinearLayout.LayoutParams(MATCH, WRAP))
         }
         showTab()
         updateNote()
-        val usable = space.width - space.left - space.right - 2 * dp(MARGIN)
         return FrameLayout(ctx).apply {
             setPadding(space.left + dp(MARGIN), space.top + dp(MARGIN), space.right + dp(MARGIN), space.bottom + dp(MARGIN))
             addView(column, FrameLayout.LayoutParams(minOf(usable, dp(if (wide) 840 else 480)), WRAP, Gravity.CENTER_HORIZONTAL))
@@ -128,6 +129,8 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
     }
 
     private var gapView: View? = null
+
+    private fun usable() = space.width - space.left - space.right - 2 * dp(MARGIN)
 
     /** Updates the status lines, about every two seconds. */
     override fun refresh() {
@@ -144,61 +147,96 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
     /** Offers the outcome of Find my settings where the settings are. */
     override fun showFound(r: SettingsFinder.Result) {
         found = r
+        tool = null
         optionsOpen = true
         askingFinder = false
         tab = Tab.GENERAL
     }
 
-    /** The menu closed: next time it opens without the list of models. */
-    override fun onClosed() = setModels(false)
+    /** The menu closed: next time it opens as just the bar. */
+    override fun onClosed() = setTool(null)
 
     // --- the bar ------------------------------------------------------------------------------
 
-    private fun wideBar(cfg: LsfgConfig): View {
-        if (!twoRows) return row().apply {
-            background = card(24)
-            minimumHeight = dp(BAR)
-            setPadding(dp(14), 0, dp(8), 0)
-            addRate(this, cfg)
-            addPicture(this, cfg, withAdaptive = true)
-            addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)))
-        }
-        return LinearLayout(ctx).apply {
+    private fun wideBar(cfg: LsfgConfig): View = row().apply {
+        background = card(26)
+        minimumHeight = dp(BAR)
+        setPadding(dp(18), 0, dp(12), 0)
+        isClickable = true // a tap between two values doesn't close the menu
+        addView(genSwitch(cfg), LinearLayout.LayoutParams(WRAP, dp(56)).apply { rightMargin = dp(10) })
+        // As wide as in the design where there is room, a little less on a small phone.
+        val width = minOf(dp(104), (usable() - dp(18 + 46 + 10 + 16 + 10 + 48 + 12)) / 4)
+        fun add(item: Item) = addView(item.view, LinearLayout.LayoutParams(width, dp(56)).apply { rightMargin = dp(4) })
+
+        val rate = Item("Frame rate") { toggle(Tool.RATE) }
+        note = rate.label
+        add(rate)
+        toolItems[Tool.RATE] = rate
+        toolCards[Tool.RATE] = sliderCard { show -> heroSlider(cfg) { show(it); rate.value(it) } }
+
+        val detail = Item("Detail") { toggle(Tool.DETAIL) }
+        add(detail)
+        toolItems[Tool.DETAIL] = detail
+        toolCards[Tool.DETAIL] = sliderCard { show -> detailSlider(cfg) { show(it); detail.value(it) } }
+
+        if (lsfg4) add(Item("Adaptive") { setAdaptive(!targetsFps(prefs.load())) }.apply {
+            val on = targetsFps(cfg)
+            value(if (on) "On" else "Off")
+            asSwitch(view, "Adaptive") { on }
+        })
+
+        val model = Item("Model") { toggle(Tool.MODEL) }
+        model.value(name(cfg.model(lsfg4)))
+        add(model)
+        toolItems[Tool.MODEL] = model
+        toolCards[Tool.MODEL] = modelChoices(cfg, withNotes = true).apply { isClickable = true }
+
+        addView(optionsButton(), LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(6) })
+    }
+
+    /** A value on the bar with its name above it. */
+    private inner class Item(name: String, onTap: () -> Unit) {
+        val label = text(name, 13f, MUTED).apply { maxLines = 1; gravity = Gravity.CENTER }
+        private val number = text("", 17f, TEXT, bold = true).apply { maxLines = 1; gravity = Gravity.CENTER }
+        val view = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = card(24)
-            setPadding(dp(14), dp(4), dp(8), dp(4))
-            addView(row().apply {
-                addRate(this, cfg)
-                if (lsfg4) addView(adaptiveButton(cfg), LinearLayout.LayoutParams(dp(88), dp(48)).apply { leftMargin = dp(4) })
-                addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)))
-            }, LinearLayout.LayoutParams(MATCH, dp(64)))
-            addView(row().apply { addPicture(this, cfg, withAdaptive = false) }, LinearLayout.LayoutParams(MATCH, dp(54)))
+            gravity = Gravity.CENTER
+            addView(label, LinearLayout.LayoutParams(MATCH, WRAP))
+            addView(number, LinearLayout.LayoutParams(MATCH, WRAP))
+            asButton(this)
+            setOnClickListener { onTap() }
+        }
+        private val name = name
+
+        fun value(s: String) {
+            number.text = s
+            view.contentDescription = "$name, $s"
+        }
+
+        fun light(on: Boolean) {
+            view.background = shape(if (on) BUTTON_ON else Color.TRANSPARENT, 16)
+            view.isSelected = on
         }
     }
 
-    private fun addRate(bar: LinearLayout, cfg: LsfgConfig) = bar.apply {
-        addView(genSwitch(cfg), LinearLayout.LayoutParams(WRAP, dp(56)))
-        val value = text("", 15f, TEXT).apply { maxLines = 1 }
-        // A fixed width, so that the slider stays put while its number changes.
-        addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(text("", 13f, MUTED).apply { maxLines = 1 }.also { note = it })
-            addView(value)
-        }, LinearLayout.LayoutParams(Math.round(dp(72) * textScale()), WRAP).apply { leftMargin = dp(16) })
-        addView(heroSlider(cfg, value), LinearLayout.LayoutParams(0, dp(56), 1.25f))
+    /** One slider with its value, for the item that is lit up on the bar. */
+    private fun sliderCard(slider: (show: (String) -> Unit) -> View): View = row().apply {
+        background = card(28)
+        isClickable = true
+        setPadding(dp(12), 0, dp(22), 0)
+        val value = text("", 18f, TEXT, bold = true).apply { maxLines = 1; gravity = Gravity.END; minWidth = dp(46) }
+        addView(slider { value.text = it }, LinearLayout.LayoutParams(0, dp(56), 1f))
+        addView(value, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(6) })
     }
 
-    private fun addPicture(bar: LinearLayout, cfg: LsfgConfig, withAdaptive: Boolean) = bar.apply {
-        val detail = text("", 15f, TEXT)
-        addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(text("Detail", 13f, MUTED))
-            addView(detail)
-        }, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(8) })
-        addView(detailSlider(cfg, detail), LinearLayout.LayoutParams(0, dp(56), 1f))
-        if (withAdaptive && lsfg4) addView(adaptiveButton(cfg), LinearLayout.LayoutParams(dp(88), dp(48)).apply { leftMargin = dp(4) })
-        addView(modelButton(cfg), LinearLayout.LayoutParams(dp(88), dp(48)).apply { leftMargin = dp(if (withAdaptive) 8 else 4) })
-        addView(optionsButton(), LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) })
+    private fun toggle(t: Tool) = setTool(if (tool == t) null else t)
+
+    private fun setTool(t: Tool?) {
+        if (t != null && optionsOpen) setOptions(false)
+        tool = t
+        for ((k, item) in toolItems) item.light(k == t)
+        gapView?.visibility = if (optionsOpen || t != null) View.VISIBLE else View.GONE
+        for ((k, card) in toolCards) if (k == t || card.visibility == View.VISIBLE) appear(card, k == t)
     }
 
     private fun narrowBar(cfg: LsfgConfig): View = LinearLayout(ctx).apply {
@@ -216,11 +254,11 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         }, LinearLayout.LayoutParams(MATCH, dp(52)))
         if (lsfg4) addView(modeChoice(cfg), LinearLayout.LayoutParams(MATCH, dp(44)).apply { topMargin = dp(4) })
         // The slider pads itself by half its handle, so pull it out to line up with the text.
-        addView(heroSlider(cfg, value), LinearLayout.LayoutParams(MATCH, dp(44)).apply { leftMargin = -dp(4); rightMargin = -dp(4) })
+        addView(heroSlider(cfg) { value.text = it }, LinearLayout.LayoutParams(MATCH, dp(44)).apply { leftMargin = -dp(4); rightMargin = -dp(4) })
         val detail = text("", 15f, MUTED).apply { gravity = Gravity.END; minWidth = dp(34) }
         addView(row().apply {
             addView(text("Motion detail", 15f, TEXT))
-            addView(detailSlider(cfg, detail), LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(6); rightMargin = dp(6) })
+            addView(detailSlider(cfg) { detail.text = it }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(6); rightMargin = dp(6) })
             addView(detail)
         })
         addView(row().apply {
@@ -249,14 +287,14 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
     /** Adaptive sets a target fps; it needs LSFG 4, so with 3.1 the multiplier still counts. */
     private fun targetsFps(cfg: LsfgConfig) = cfg.adaptiveEnabled && cfg.model(lsfg4) == Model.Lsfg4
 
-    private fun heroSlider(cfg: LsfgConfig, value: TextView): View {
+    private fun heroSlider(cfg: LsfgConfig, show: (String) -> Unit): View {
         if (targetsFps(cfg)) {
             val refresh = host.refreshHz.coerceIn(60, 240)
             val steps = (30..refresh step 5).toList()
             var applied = cfg.adaptiveTargetFps
-            value.text = "${applied.coerceAtMost(refresh)}"
+            show("${applied.coerceAtMost(refresh)}")
             return slider("Target fps", steps.size, steps.indexOfFirst { it >= applied }.let { if (it < 0) steps.size - 1 else it },
-                { value.text = "${steps[it]}" }) {
+                { show("${steps[it]}") }) {
                 val fps = steps[it]
                 if (fps == applied) return@slider
                 val before = prefs.load().engineMultiplier()
@@ -269,28 +307,15 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
             }
         }
         var applied = cfg.multiplier
-        value.text = "$applied×"
+        show("$applied×")
         multiplier = applied
-        return slider("Multiplier", 7, applied - 2, { value.text = "${it + 2}×"; updateNote(it + 2) }) {
+        return slider("Multiplier", 7, applied - 2, { show("${it + 2}×"); updateNote(it + 2) }) {
             val m = it + 2
             if (m == applied) return@slider
             applied = m
             Log.i(TAG, "live: multiplier=$m")
             prefs.setMultiplier(m)
             changed()
-        }
-    }
-
-    /** Adaptive, on or off, in the shape of the buttons next to it. */
-    private fun adaptiveButton(cfg: LsfgConfig): View {
-        val on = targetsFps(cfg)
-        return text("Adaptive", 15f, if (on) INK else TEXT, bold = true).apply {
-            gravity = Gravity.CENTER
-            maxLines = 1
-            background = shape(if (on) WHITE else BUTTON, 16)
-            isSelected = on
-            asSwitch(this, "Adaptive") { on }
-            setOnClickListener { setAdaptive(!on) }
         }
     }
 
@@ -323,11 +348,11 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         host.rebuild()
     }
 
-    private fun detailSlider(cfg: LsfgConfig, value: TextView): View {
+    private fun detailSlider(cfg: LsfgConfig, show: (String) -> Unit): View {
         fun flow(i: Int) = 0.25f + i * 0.05f
         var applied = Math.round((cfg.flowScale - 0.25f) / 0.05f).coerceIn(0, 15)
-        value.text = "%.2f".format(cfg.flowScale)
-        return slider("Motion detail", 16, applied, { value.text = "%.2f".format(flow(it)) }) {
+        show("%.2f".format(cfg.flowScale))
+        return slider("Motion detail", 16, applied, { show("%.2f".format(flow(it))) }) {
             if (it == applied) return@slider
             applied = it
             Log.i(TAG, "live: flowScale=${flow(it)}")
@@ -344,7 +369,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
             prefs.setModel(m)
             host.paramsChanged()
         }
-        modelsOpen = false
+        tool = null
         host.rebuild()
     }
 
@@ -367,32 +392,6 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 setOnClickListener { pickModel(m) }
             }, if (withNotes) LinearLayout.LayoutParams(dp(104), dp(56)) else LinearLayout.LayoutParams(0, MATCH, 1f))
         }
-    }
-
-    /** On the bar there is room for the model in use only; a tap shows them all above it. */
-    private fun modelButton(cfg: LsfgConfig): View = text(name(cfg.model(lsfg4)), 15f, TEXT, bold = true).apply {
-        modelButton = this
-        gravity = Gravity.CENTER
-        maxLines = 1
-        contentDescription = "Model, $text"
-        asButton(this)
-        setOnClickListener { setModels(!modelsOpen) }
-        paintModelButton()
-    }
-
-    private fun paintModelButton() {
-        modelButton?.apply {
-            background = shape(if (modelsOpen) WHITE else BUTTON, 16)
-            setTextColor(if (modelsOpen) INK else TEXT)
-        }
-    }
-
-    private fun setModels(open: Boolean) {
-        if (open && optionsOpen) setOptions(false)
-        modelsOpen = open
-        paintModelButton()
-        modelsCard?.let { appear(it, open) }
-        gapView?.visibility = if (optionsOpen || modelsOpen) View.VISIBLE else View.GONE
     }
 
     private fun appear(v: View, open: Boolean) {
@@ -430,12 +429,12 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
     }
 
     private fun setOptions(open: Boolean) {
-        if (open && modelsOpen) setModels(false)
+        if (open && tool != null) setTool(null)
         optionsOpen = open
         askingFinder = false
         if (open) showTab()
         paintOptionsButton()
-        gapView?.visibility = if (optionsOpen || modelsOpen) View.VISIBLE else View.GONE
+        gapView?.visibility = if (optionsOpen || tool != null) View.VISIBLE else View.GONE
         optionsCard?.let { appear(it, open) }
     }
 
@@ -462,6 +461,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         // The tabs reach into the padding, so that their names line up with the rows below.
         clipToPadding = false
         clipChildren = false
+        isClickable = true
         orientation = LinearLayout.VERTICAL
         val tabs = row().also { tabStrip = it }
         val strip = clipped(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
@@ -485,7 +485,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 addView(finder)
                 addView(end, LinearLayout.LayoutParams(WRAP, dp(44)).apply { leftMargin = dp(20) })
             })
-            addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(3 * ROW), free - dp((if (twoRows) 126 else BAR) + 6 + 44 + 14)).coerceAtLeast(dp(ROW))))
+            addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(3 * ROW), free - dp(BAR + 6 + 44 + 14)).coerceAtLeast(dp(ROW))))
         } else {
             addView(strip, LinearLayout.LayoutParams(MATCH, dp(48)).apply { leftMargin = -dp(8); rightMargin = -dp(8) })
             addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(6 * ROW), free - dp(270 + 48 + 52)).coerceAtLeast(dp(2 * ROW))))
@@ -1042,7 +1042,6 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val WIDE_DP = 600
-        private const val ONE_ROW_DP = 740
         private const val BAR = 72
         private const val MARGIN = 12
         private const val ROW = 44
