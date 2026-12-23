@@ -45,40 +45,9 @@ import java.io.File
  * The in-game menu: a slim bar with the settings people change while watching the picture, and a
  * panel above it with everything else. On a narrow screen the bar becomes a small card.
  *
- * It only builds views and applies settings. [SettingsDrawerOverlay] owns the window, the floating
- * icon and the slide in and out.
+ * The modern of the two styles; the original one is [SideMenu].
  */
-class ControlBar(private val ctx: Context, private val host: Host) {
-
-    interface Host {
-        /** Restarts or updates the engine with the stored settings. */
-        fun paramsChanged()
-        fun setPaused(paused: Boolean)
-        fun setFpsCounter(on: Boolean)
-        fun setFrameGraph(on: Boolean)
-        fun setIconOpacity(alpha: Float)
-        fun setIconSize(dp: Int)
-        fun setIconFade(on: Boolean)
-        fun setIconHide(on: Boolean)
-        fun setHandleEdge(edge: DrawerEdge)
-        fun startFinder()
-        fun endSession()
-        fun close()
-        /** Puts a freshly built view in place of the old one. */
-        fun rebuild()
-        fun shortcutText(): String
-        /** The game's own fps while it is low, else 0. */
-        fun lowFps(): Int
-        /** The game's own fps, 0 while unknown. */
-        fun gameFps(): Int
-        val fpsCounterOn: Boolean
-        val frameGraphOn: Boolean
-        val iconMode: Boolean
-        val refreshHz: Int
-    }
-
-    /** Where the bar goes. Sizes in px; the insets keep it off the navigation bar. */
-    data class Space(val width: Int, val height: Int, val left: Int = 0, val right: Int = 0, val top: Int = 0, val bottom: Int = 0, val atTop: Boolean = false)
+class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : InGameMenu {
 
     enum class Tab(val label: String) { GENERAL("General"), PICTURE("Picture"), TIMING("Timing"), DISPLAY("Display") }
 
@@ -92,7 +61,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
     private var askingFinder = false
     private var found: SettingsFinder.Result? = null
 
-    private var space = Space(0, 0)
+    private var space = InGameMenu.Space(0, 0)
     private var wide = true
     /** A small phone held sideways has no room for everything in one row. */
     private val twoRows get() = wide && space.width / density() < ONE_ROW_DP * textScale().coerceAtLeast(1f)
@@ -113,7 +82,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
 
     // --- called by the host -----------------------------------------------------------------
 
-    fun build(space: Space): View {
+    override fun build(space: InGameMenu.Space): View {
         this.space = space
         wide = space.width / density() >= WIDE_DP
         live.clear()
@@ -161,19 +130,19 @@ class ControlBar(private val ctx: Context, private val host: Host) {
     private var gapView: View? = null
 
     /** Updates the status lines, about every two seconds. */
-    fun refresh() {
+    override fun refresh() {
         live.toList().forEach { it() }
         updateNote() // the screen may have changed its rate
     }
 
     /** The icon was held, or something else paused frame generation. */
-    fun showPaused(paused: Boolean) {
+    override fun showPaused(paused: Boolean) {
         genPill?.set(!paused)
         updateNote()
     }
 
     /** Offers the outcome of Find my settings where the settings are. */
-    fun showFound(r: SettingsFinder.Result) {
+    override fun showFound(r: SettingsFinder.Result) {
         found = r
         optionsOpen = true
         askingFinder = false
@@ -181,7 +150,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
     }
 
     /** The menu closed: next time it opens without the list of models. */
-    fun onClosed() = setModels(false)
+    override fun onClosed() = setModels(false)
 
     // --- the bar ------------------------------------------------------------------------------
 
@@ -191,7 +160,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             minimumHeight = dp(BAR)
             setPadding(dp(14), 0, dp(8), 0)
             addRate(this, cfg)
-            addPicture(this, cfg)
+            addPicture(this, cfg, withAdaptive = true)
             addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)))
         }
         return LinearLayout(ctx).apply {
@@ -200,15 +169,15 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             setPadding(dp(14), dp(4), dp(8), dp(4))
             addView(row().apply {
                 addRate(this, cfg)
+                if (lsfg4) addView(adaptiveButton(cfg), LinearLayout.LayoutParams(dp(88), dp(48)).apply { leftMargin = dp(4) })
                 addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)))
             }, LinearLayout.LayoutParams(MATCH, dp(64)))
-            addView(row().apply { addPicture(this, cfg) }, LinearLayout.LayoutParams(MATCH, dp(54)))
+            addView(row().apply { addPicture(this, cfg, withAdaptive = false) }, LinearLayout.LayoutParams(MATCH, dp(54)))
         }
     }
 
     private fun addRate(bar: LinearLayout, cfg: LsfgConfig) = bar.apply {
         addView(genSwitch(cfg), LinearLayout.LayoutParams(WRAP, dp(56)))
-        if (lsfg4) addView(modeChoice(cfg), LinearLayout.LayoutParams(Math.round(dp(74) * textScale()), dp(60)).apply { leftMargin = dp(14) })
         val value = text("", 15f, TEXT).apply { maxLines = 1 }
         // A fixed width, so that the slider stays put while its number changes.
         addView(LinearLayout(ctx).apply {
@@ -219,7 +188,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         addView(heroSlider(cfg, value), LinearLayout.LayoutParams(0, dp(56), 1.25f))
     }
 
-    private fun addPicture(bar: LinearLayout, cfg: LsfgConfig) = bar.apply {
+    private fun addPicture(bar: LinearLayout, cfg: LsfgConfig, withAdaptive: Boolean) = bar.apply {
         val detail = text("", 15f, TEXT)
         addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -227,7 +196,8 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             addView(detail)
         }, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(8) })
         addView(detailSlider(cfg, detail), LinearLayout.LayoutParams(0, dp(56), 1f))
-        addView(modelButton(cfg), LinearLayout.LayoutParams(dp(88), dp(48)).apply { leftMargin = dp(4) })
+        if (withAdaptive && lsfg4) addView(adaptiveButton(cfg), LinearLayout.LayoutParams(dp(88), dp(48)).apply { leftMargin = dp(4) })
+        addView(modelButton(cfg), LinearLayout.LayoutParams(dp(88), dp(48)).apply { leftMargin = dp(if (withAdaptive) 8 else 4) })
         addView(optionsButton(), LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) })
     }
 
@@ -311,33 +281,46 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         }
     }
 
-    /** Fixed or Adaptive: both names in view, the one in use lit up. */
+    /** Adaptive, on or off, in the shape of the buttons next to it. */
+    private fun adaptiveButton(cfg: LsfgConfig): View {
+        val on = targetsFps(cfg)
+        return text("Adaptive", 15f, if (on) INK else TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            background = shape(if (on) WHITE else BUTTON, 16)
+            isSelected = on
+            asSwitch(this, "Adaptive") { on }
+            setOnClickListener { setAdaptive(!on) }
+        }
+    }
+
+    /** On the card there is room for both names. */
     private fun modeChoice(cfg: LsfgConfig): View = LinearLayout(ctx).apply {
-        orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        background = shape(BUTTON, if (wide) 14 else 16)
+        background = shape(BUTTON, 16)
         dp(3).let { setPadding(it, it, it, it) }
         for ((adaptive, name) in listOf(false to "Fixed", true to "Adaptive")) {
             // 3.1 can't be adaptive: there Fixed is what really runs.
             val on = targetsFps(cfg) == adaptive
-            addView(text(name, if (wide) 13f else 14f, if (on) WHITE else MUTED, bold = true).apply {
+            addView(text(name, 14f, if (on) WHITE else MUTED, bold = true).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
-                background = shape(if (on) CHOSEN else Color.TRANSPARENT, if (wide) 11 else 13)
+                background = shape(if (on) CHOSEN else Color.TRANSPARENT, 13)
                 isSelected = on
                 asButton(this)
-                setOnClickListener {
-                    if (on) return@setOnClickListener
-                    Log.i(TAG, "live: adaptive=$adaptive")
-                    if (adaptive && prefs.load().model(lsfg4) != Model.Lsfg4) {
-                        prefs.setModel(Model.Lsfg4)
-                        runCatching { android.widget.Toast.makeText(ctx, "Switched to LSFG 4. Adaptive needs it.", android.widget.Toast.LENGTH_SHORT).show() }
-                    }
-                    prefs.setAdaptiveEnabled(adaptive)
-                    host.paramsChanged()
-                    host.rebuild()
-                }
-            }, if (wide) LinearLayout.LayoutParams(MATCH, 0, 1f) else LinearLayout.LayoutParams(0, MATCH, 1f))
+                setOnClickListener { if (!on) setAdaptive(adaptive) }
+            }, LinearLayout.LayoutParams(0, MATCH, 1f))
         }
+    }
+
+    private fun setAdaptive(on: Boolean) {
+        Log.i(TAG, "live: adaptive=$on")
+        if (on && prefs.load().model(lsfg4) != Model.Lsfg4) {
+            prefs.setModel(Model.Lsfg4)
+            runCatching { android.widget.Toast.makeText(ctx, "Switched to LSFG 4. Adaptive needs it.", android.widget.Toast.LENGTH_SHORT).show() }
+        }
+        prefs.setAdaptiveEnabled(on)
+        host.paramsChanged()
+        host.rebuild()
     }
 
     private fun detailSlider(cfg: LsfgConfig, value: TextView): View {

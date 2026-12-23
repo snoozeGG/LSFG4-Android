@@ -141,6 +141,16 @@ enum class DrawerEdge(val prefValue: String) {
     }
 }
 
+/** The look of the in-game menu. */
+enum class MenuStyle(val prefValue: String) {
+    BAR("bar"),
+    CLASSIC("classic");
+
+    companion object {
+        fun fromPref(value: String?): MenuStyle = values().firstOrNull { it.prefValue == value } ?: BAR
+    }
+}
+
 /**
  * In-game settings overlay entry affordance.
  *
@@ -496,6 +506,9 @@ class LsfgPreferences(ctx: Context) {
     fun setDrawerEdge(value: DrawerEdge) = prefs.edit()
         .putString(KEY_DRAWER_EDGE, value.prefValue)
         .apply()
+    fun menuStyle(): MenuStyle = MenuStyle.fromPref(prefs.getString(KEY_MENU_STYLE, null))
+    fun setMenuStyle(value: MenuStyle) = prefs.edit().putString(KEY_MENU_STYLE, value.prefValue).apply()
+
     fun setOverlayMode(value: OverlayMode) = prefs.edit()
         .putString(KEY_OVERLAY_MODE, value.prefValue)
         .apply()
@@ -651,6 +664,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FPS_COUNTER = "fps_counter"
         private const val KEY_FRAME_GRAPH = "frame_graph"
         private const val KEY_DRAWER_EDGE = "drawer_edge"
+        private const val KEY_MENU_STYLE = "menu_style"
         private const val KEY_OVERLAY_MODE = "overlay_mode"
         private const val KEY_NPU_POST = "npu_post_processing"
         private const val KEY_NPU_PRESET = "npu_post_processing_preset"

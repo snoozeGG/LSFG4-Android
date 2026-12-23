@@ -22,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import com.lsfg.android.prefs.DrawerEdge
 import com.lsfg.android.prefs.LsfgPreferences
+import com.lsfg.android.prefs.MenuStyle
 import com.lsfg.android.prefs.OverlayMode
 import android.os.Handler
 import android.os.Looper
@@ -30,7 +31,7 @@ import kotlin.math.roundToInt
 
 /**
  * The window of the in-game menu: the floating icon or the edge handle that opens it, and the
- * slide in and out. What the menu shows is in [ControlBar].
+ * slide in and out. What the menu shows is in an [InGameMenu]: [ControlBar] or [SideMenu].
  *
  * Collapsed: only the icon, or a thin edge strip with a handle, takes touches.
  * Expanded:  the window covers the screen. A tap next to the menu closes it. The game stays fully
@@ -94,7 +95,7 @@ class SettingsDrawerOverlay(
             updateIconHidden()
             SolidTouch.retry(ctx)
             KeepScreenRate.retry(ctx)
-            if (progress > 0f) bar.refresh()
+            if (progress > 0f) menu.refresh()
             mainHandler.postDelayed(this, 2000)
         }
     }
@@ -168,8 +169,9 @@ class SettingsDrawerOverlay(
 
     /** Puts the outcome of Find my settings in the menu. */
     fun showFoundSettings(r: SettingsFinder.Result) {
-        bar.showFound(r)
+        menu.showFound(r)
         rebuildPanel()
+        if (progress > 0.5f) menu.onOpened()
     }
 
     fun setInitialFpsCounterState(enabled: Boolean) { fpsCounterOn = enabled }
@@ -257,9 +259,11 @@ class SettingsDrawerOverlay(
         val rootLayout = FrameLayout(ctx)
         root = rootLayout
 
-        // Catches a tap next to the menu, which closes it. It stays clear, so the picture can be
-        // judged while its settings change.
+        // Catches a tap next to the menu, which closes it. With the bar it stays clear, so the
+        // picture can be judged while its settings change; the original menu darkens the game.
         val scrimView = View(ctx).apply {
+            if (classic) setBackgroundColor(0xFF000000.toInt())
+            alpha = 0f
             visibility = View.GONE
             setOnClickListener { animateTo(0f) }
         }
@@ -337,7 +341,7 @@ class SettingsDrawerOverlay(
 
     // --- panel ---------------------------------------------------------------------------
 
-    private val bar = ControlBar(ctx, object : ControlBar.Host {
+    private val host = object : InGameMenu.Host {
         override fun paramsChanged() { liveParamsListener?.onParamsChanged() }
         override fun setPaused(paused: Boolean) {
             bypassListener?.onBypassChanged(paused)
@@ -388,20 +392,24 @@ class SettingsDrawerOverlay(
         override val iconMode get() = entryMode == OverlayMode.ICON_BUTTON
         @Suppress("DEPRECATION")
         override val refreshHz get() = (hostWindowManager?.defaultDisplay?.refreshRate ?: 60f).roundToInt()
-    })
+    }
 
-    private fun buildPanel(): View = bar.build(space())
+    /** The user's choice in Settings. It is read once, so it can't change under an open menu. */
+    private val classic = LsfgPreferences(ctx).menuStyle() == MenuStyle.CLASSIC
+    private val menu: InGameMenu = if (classic) SideMenu(ctx, host) else ControlBar(ctx, host)
+
+    private fun buildPanel(): View = menu.build(space())
 
     /** At the bottom, or at the top when that is where the menu was opened from. */
-    private fun space(): ControlBar.Space {
+    private fun space(): InGameMenu.Space {
         val atTop = drawerEdge == DrawerEdge.TOP
         val (w, h) = if (screenW > 0) screenW to screenH else displaySize()
         val wm = hostWindowManager
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || wm == null) return ControlBar.Space(w, h, atTop = atTop)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || wm == null) return InGameMenu.Space(w, h, atTop = atTop)
         val i = runCatching {
             wm.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.statusBars())
-        }.getOrNull() ?: return ControlBar.Space(w, h, atTop = atTop)
-        return ControlBar.Space(w, h, i.left, i.right, if (atTop) i.top else 0, if (atTop) 0 else i.bottom, atTop)
+        }.getOrNull() ?: return InGameMenu.Space(w, h, atTop = atTop)
+        return InGameMenu.Space(w, h, i.left, i.right, if (atTop) i.top else 0, if (atTop) 0 else i.bottom, atTop)
     }
 
     // --- drawer state / animation -------------------------------------------------------
@@ -459,7 +467,10 @@ class SettingsDrawerOverlay(
         val panelView = panelContainer ?: return
         panelView.visibility = View.VISIBLE
         applyPanelProgress(panelView, p)
-        scrim?.visibility = if (p > 0f) View.VISIBLE else View.GONE
+        scrim?.apply {
+            visibility = if (p > 0f) View.VISIBLE else View.GONE
+            alpha = if (classic) (p * 0.45f).coerceIn(0f, 1f) else 0f
+        }
         val entryAlpha = (1f - p).coerceIn(0f, 1f)
         handleView?.alpha = entryAlpha
         iconButton?.alpha = entryAlpha * iconAlpha
@@ -493,11 +504,14 @@ class SettingsDrawerOverlay(
         anim.start()
         // Cleanup after close: shrink the window back to the edge strip so touches on the
         // game area pass through again.
-        if (target > 0f) bar.refresh()
+        if (target > 0f) {
+            menu.refresh()
+            anim.doOnEnd { if (progress > 0.5f) menu.onOpened() }
+        }
         if (target == 0f) {
             anim.doOnEnd {
                 if (progress == 0f) {
-                    bar.onClosed()
+                    menu.onClosed()
                     collapseWindowIfNeeded()
                 }
             }
@@ -574,7 +588,7 @@ class SettingsDrawerOverlay(
         val on = !prefs.load().lsfgEnabled
         prefs.setLsfgEnabled(on)
         bypassListener?.onBypassChanged(!on)
-        bar.showPaused(!on)
+        menu.showPaused(!on)
         showPausedLook(!on)
         iconButton?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         Toast.makeText(ctx, if (on) "Frame generation on" else "Frame generation paused. Hold the icon to resume.", Toast.LENGTH_SHORT).show()
@@ -621,7 +635,7 @@ class SettingsDrawerOverlay(
     }
 
     fun onShortcutChanged() {
-        if (progress > 0f) bar.refresh()
+        if (progress > 0f) menu.refresh()
         updateIconHidden()
     }
 
@@ -790,14 +804,22 @@ class SettingsDrawerOverlay(
         }
     }
 
-    /** How far a swipe from the edge has to go to open the menu. */
-    private fun panelTravelPx(): Int = dp(180)
+    /** The original menu's size along the direction it slides in. */
+    private fun sidePx(): Int = minOf(dp(340), ((if (isVerticalEdge()) screenW else screenH) * 0.85f).toInt())
 
-    private fun panelLayoutParams() = FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.WRAP_CONTENT,
-        if (drawerEdge == DrawerEdge.TOP) Gravity.TOP else Gravity.BOTTOM,
-    )
+    /** How far a swipe from the edge has to go to open the menu. */
+    private fun panelTravelPx(): Int = if (classic) sidePx().coerceAtLeast(1) else dp(180)
+
+    private fun panelLayoutParams(): FrameLayout.LayoutParams {
+        val match = FrameLayout.LayoutParams.MATCH_PARENT
+        if (!classic) return FrameLayout.LayoutParams(match, FrameLayout.LayoutParams.WRAP_CONTENT, if (drawerEdge == DrawerEdge.TOP) Gravity.TOP else Gravity.BOTTOM)
+        return when (drawerEdge) {
+            DrawerEdge.LEFT -> FrameLayout.LayoutParams(sidePx(), match, Gravity.START)
+            DrawerEdge.RIGHT -> FrameLayout.LayoutParams(sidePx(), match, Gravity.END)
+            DrawerEdge.TOP -> FrameLayout.LayoutParams(match, sidePx(), Gravity.TOP)
+            DrawerEdge.BOTTOM -> FrameLayout.LayoutParams(match, sidePx(), Gravity.BOTTOM)
+        }
+    }
 
     private fun handleLayoutParams(): FrameLayout.LayoutParams =
         if (isVerticalEdge()) {
@@ -967,8 +989,20 @@ class SettingsDrawerOverlay(
         DrawerEdge.BOTTOM -> dragStartY - ev.rawY
     }
 
-    /** Slides in from the bottom of the screen, or from the top. */
+    /** The bar slides in from the bottom or the top, the original menu from the side of the icon. */
     private fun applyPanelProgress(panelView: View, p: Float) {
+        panelView.translationX = 0f
+        panelView.translationY = 0f
+        if (classic) {
+            val travel = (1f - p) * sidePx()
+            when (drawerEdge) {
+                DrawerEdge.LEFT -> panelView.translationX = -travel
+                DrawerEdge.RIGHT -> panelView.translationX = travel
+                DrawerEdge.TOP -> panelView.translationY = -travel
+                DrawerEdge.BOTTOM -> panelView.translationY = travel
+            }
+            return
+        }
         val travel = (if (panelView.height > 0) panelView.height else dp(120)) * (1f - p)
         panelView.translationY = if (drawerEdge == DrawerEdge.TOP) -travel else travel
         panelView.alpha = p.coerceIn(0f, 1f)

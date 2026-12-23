@@ -594,6 +594,17 @@ fun OverlayDisplayScreen(nav: NavHostController) {
             onBack = { nav.popBackStack() },
         )
 
+        // ---- Look of the in-game menu ----------------------------------------------
+        LsfgCard {
+            SectionHeader(eyebrow = "In-game menu style", title = null)
+            Spacer(Modifier.height(4.dp))
+            var menuStyle by remember { mutableStateOf(prefs.menuStyle()) }
+            MenuStylePicker(menuStyle) {
+                prefs.setMenuStyle(it)
+                menuStyle = it
+            }
+        }
+
         // ---- Trusted overlay (accessibility) ---------------------------------------
         LsfgCard {
             SectionHeader(eyebrow = stringResource(R.string.section_trusted_overlay), title = null)
