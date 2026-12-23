@@ -7,6 +7,7 @@
 #include "android_vk_probe.hpp"
 #include "ahb_image_bridge.hpp"
 #include "android_shader_loader.hpp"
+#include "capture_filter.hpp"
 #include "gpu_postprocess.hpp"
 #include "nnapi_npu.hpp"
 #include "nnapi_postprocess.hpp"
@@ -97,7 +98,7 @@ struct State {
     // Smoothed: time to process one real frame, and time between new game frames.
     std::atomic<int64_t> workNs{0};
     std::atomic<int64_t> sourceIntervalNs{0};
-    int64_t lastUniqueTimestampNs = 0; // capture thread, guarded by captureHashMu
+    int64_t lastUniqueTimestampNs = 0; // capture thread, guarded by captureMu
     bool framegenInitOk = false;  // tracks whether LSFG_3_1::initialize succeeded
     bool framegenFp16 = false;    // load IDs 304..351 (FP16 SPIR-V) instead of 255..302 (DXBC->SPIR-V)
     bool hdr = false;
@@ -237,19 +238,12 @@ struct State {
     // captures AND LSFG-generated frames. Used by the HUD total-fps counter
     // instead of the old `capturedFps + genFps` which double-counted.
     std::atomic<uint64_t> postedFrames{0};
-    // Counts capture frames whose pixel content actually differs from the
-    // previous capture. MediaProjection delivers at the display refresh rate
-    // (often 120 Hz) regardless of the target app's render rate — most of
-    // those captures are pixel-identical duplicates. Detecting uniqueness via
-    // an 8×8 luma hash gives the target app's TRUE render rate.
+    // Counts captures that hold a new frame of the game: its real frame rate. Captures arrive at
+    // the screen's rate, so many repeat the same picture, or differ only in something drawn over
+    // the game (see CaptureFilter).
     std::atomic<uint64_t> uniqueCaptures{0};
-    // Protected by captureHashMu. The worker/capture side updates `lastCaptureHash`;
-    // the mutex is cheap because only pushFrame (called from one thread —
-    // the ImageReader listener) writes. Kept as a plain struct so the reader
-    // can sample without locking if needed.
-    std::mutex captureHashMu;
-    uint32_t lastCaptureHash = 0;
-    bool lastCaptureHashValid = false;
+    std::mutex captureMu;
+    CaptureFilter captureFilter; // guarded by captureMu
 
     // Ring buffer of recent post timestamps (ns from CLOCK_MONOTONIC, via
     // steady_clock). Consumed by the HUD frame-pacing graph to show real
@@ -417,56 +411,39 @@ void noteGpuShaderPassPending() {
          g.gpuUpscaleFactor, g.gpuSharpness, g.gpuStrength);
 }
 
-// Compute a cheap FNV-1a hash of an 8×8 luma grid sampled from the AHB.
-// Two identical game frames produce the same hash; two differently-rendered
-// frames produce different hashes with overwhelming probability. Quantizing
-// each luma by >>2 (dropping 2 LSBs) suppresses encoder dither noise that
-// would otherwise mark semantically-identical frames as "different".
-//
-// Cost: ~50-100 μs total — 1× AHardwareBuffer_lock (the AHB was allocated
-// with CPU_READ_OFTEN so the lock is cheap), 64× 4-byte reads, unlock.
-// Called once per pushFrame from the ImageReader listener thread.
-//
-// Returns 0 on any failure (the caller treats 0 as "unknown" and doesn't
-// update uniqueCaptures, which is fine — worst case the metric stalls for
-// one frame).
-uint32_t captureContentHash(AHardwareBuffer *ahb) {
-    if (ahb == nullptr) return 0;
+// Reads a grid of brightness samples from a capture for CaptureFilter. Takes about 0.1 ms on the
+// ImageReader listener thread. False when the capture can't be read;
+// it is then used without being counted.
+bool readCaptureSamples(AHardwareBuffer *ahb, CaptureFilter::Samples &out) {
+    if (ahb == nullptr) return false;
     AHardwareBuffer_Desc desc{};
     AHardwareBuffer_describe(ahb, &desc);
+    if (desc.width == 0 || desc.height == 0) return false;
     if (desc.format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM &&
         desc.format != AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM) {
-        // Uncommon AHB format — skip metric rather than risk reading wrong
-        // bytes. The counter will look stuck but the app won't misbehave.
-        return 0;
+        return false;
     }
     void *ptr = nullptr;
     if (AHardwareBuffer_lock(ahb, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN,
             -1, nullptr, &ptr) != 0 || ptr == nullptr) {
-        return 0;
+        return false;
     }
     const uint32_t stride = desc.stride * 4u;  // 4 bytes per RGBA8 pixel
     const auto *bytes = static_cast<const uint8_t *>(ptr);
     // Dense enough, and exact enough, to see movement in dark low-contrast scenes. Missing it
     // drops real frames and widens the motion LSFG has to bridge.
-    constexpr uint32_t kGrid = 24;
-    uint32_t hash = 0x811c9dc5u;   // FNV-1a offset basis
+    constexpr uint32_t kGrid = CaptureFilter::kGrid;
     for (uint32_t gy = 0; gy < kGrid; ++gy) {
-        const uint32_t y = std::min<uint32_t>((gy * desc.height) / kGrid,
-                                              desc.height > 0 ? desc.height - 1 : 0);
+        const uint32_t y = (gy * desc.height) / kGrid;
         for (uint32_t gx = 0; gx < kGrid; ++gx) {
-            const uint32_t x = std::min<uint32_t>((gx * desc.width) / kGrid,
-                                                  desc.width > 0 ? desc.width - 1 : 0);
+            const uint32_t x = (gx * desc.width) / kGrid;
             const uint8_t *p = bytes + y * stride + x * 4u;
             // Luma without its lowest bit.
-            const uint32_t luma = ((77u * p[0] + 150u * p[1] + 29u * p[2]) >> 9);
-            hash = (hash ^ luma) * 0x01000193u;  // FNV-1a prime
+            out[gy * kGrid + gx] = static_cast<uint8_t>((77u * p[0] + 150u * p[1] + 29u * p[2]) >> 9);
         }
     }
     AHardwareBuffer_unlock(ahb, nullptr);
-    // Avoid returning 0 because that's our "unknown" sentinel: two frames
-    // that genuinely hash to 0 would otherwise be miscounted as dupes.
-    return hash == 0u ? 1u : hash;
+    return true;
 }
 
 bool shouldSuppressGeneratedFrames(const AhbImage &prev, const AhbImage &cur) {
@@ -2746,9 +2723,8 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     g.postedFrames.store(0, std::memory_order_relaxed);
     g.uniqueCaptures.store(0, std::memory_order_relaxed);
     {
-        std::lock_guard<std::mutex> hashLock(g.captureHashMu);
-        g.lastCaptureHash = 0;
-        g.lastCaptureHashValid = false;
+        std::lock_guard<std::mutex> captureLock(g.captureMu);
+        g.captureFilter.reset();
         g.lastUniqueTimestampNs = 0;
     }
     g.workNs.store(0, std::memory_order_relaxed);
@@ -2967,39 +2943,20 @@ void pushFrame(AHardwareBuffer *ahb, int64_t timestampNs) {
         }
     }
 
-    // Unique-capture detection for the HUD's "real fps" = target app's actual
-    // render rate. MediaProjection delivers at the display refresh rate, which
-    // is usually higher than the game's render rate, so consecutive captures
-    // often share content. The hash check is ~50-100 μs and runs on the
-    // capture thread — doesn't block the worker.
-    const uint32_t hash = captureContentHash(ahb);
-    if (hash != 0u) {
-        std::lock_guard<std::mutex> hashLock(g.captureHashMu);
-        if (!g.lastCaptureHashValid) {
-            g.lastCaptureHash = hash;
-            g.lastCaptureHashValid = true;
-            // Count the first frame as unique so the metric starts at 1.
-            g.uniqueCaptures.fetch_add(1, std::memory_order_relaxed);
-        } else if (hash != g.lastCaptureHash) {
-            g.lastCaptureHash = hash;
-            g.uniqueCaptures.fetch_add(1, std::memory_order_relaxed);
-            const int64_t gap = timestampNs - g.lastUniqueTimestampNs;
-            if (g.lastUniqueTimestampNs > 0 && gap > 0 && gap < 250'000'000) {
-                const int64_t old = g.sourceIntervalNs.load(std::memory_order_relaxed);
-                g.sourceIntervalNs.store(old == 0 ? gap : old + (gap - old) / 16,
-                                         std::memory_order_relaxed);
-            }
-            g.lastUniqueTimestampNs = timestampNs;
-        } else {
-            // Duplicate frame — pixel content is identical to the previous
-            // capture. MediaProjection delivers at the display refresh rate
-            // (often 120 Hz) regardless of the target app's render rate;
-            // at 30 FPS game output, ~75% of captures are duplicates.
-            // Processing them through the full framegen pipeline
-            // (import -> copy -> present -> waitIdle -> blit) wastes GPU
-            // time and causes queue saturation / teeth-shaped pacing.
-            return;
+    // Only the game's own new frames go on. Working on repeats wastes GPU time, fills the queue,
+    // and gives LSFG two equal pictures, so that nothing moves between them.
+    CaptureFilter::Samples samples;
+    if (readCaptureSamples(ahb, samples)) {
+        std::lock_guard<std::mutex> captureLock(g.captureMu);
+        if (!g.captureFilter.isNew(samples, timestampNs)) return;
+        g.uniqueCaptures.fetch_add(1, std::memory_order_relaxed);
+        const int64_t gap = timestampNs - g.lastUniqueTimestampNs;
+        if (g.lastUniqueTimestampNs > 0 && gap > 0 && gap < 250'000'000) {
+            const int64_t old = g.sourceIntervalNs.load(std::memory_order_relaxed);
+            g.sourceIntervalNs.store(old == 0 ? gap : old + (gap - old) / 16,
+                                     std::memory_order_relaxed);
         }
+        g.lastUniqueTimestampNs = timestampNs;
     }
 
     AHardwareBuffer_acquire(ahb);
@@ -3095,9 +3052,8 @@ void shutdownRenderLoop() {
         g.postedFrames.store(0, std::memory_order_relaxed);
         g.uniqueCaptures.store(0, std::memory_order_relaxed);
         {
-            std::lock_guard<std::mutex> hashLock(g.captureHashMu);
-            g.lastCaptureHash = 0;
-            g.lastCaptureHashValid = false;
+            std::lock_guard<std::mutex> captureLock(g.captureMu);
+            g.captureFilter.reset();
         }
         g.postRingHead.store(0, std::memory_order_relaxed);
         for (auto &slot : g.postRingTimestamps) {
