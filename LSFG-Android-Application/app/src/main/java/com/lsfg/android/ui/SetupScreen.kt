@@ -159,7 +159,7 @@ fun SetupContent(
                     Tip("Cap the game at 30 fps", "Do it in the game or emulator if you can. A steady 30 looks better than an uneven 45. A game that only reaches 15 or 20 fps needs lower graphics first.")
                     Tip("A controller looks best", "Playing with touch adds ghosting. With Shizuku or root you can turn on No ghosting in touch mode in Settings.")
                     Tip("Share only the game", "When Android asks what to share, pick the game, not the entire screen. Nothing leaves your phone.")
-                    Tip("Tap the chicken while playing", "It opens the menu with all settings, and the button to end the session.")
+                    Tip("Tap the chicken while playing", "It opens a bar with the main settings. The button next to the model shows all of them, and End session. Hold the chicken to pause.")
                 }
             }
         }
