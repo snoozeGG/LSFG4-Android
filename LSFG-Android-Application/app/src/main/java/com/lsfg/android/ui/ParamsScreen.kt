@@ -66,6 +66,7 @@ import com.lsfg.android.session.AutoOverlayController
 import com.lsfg.android.session.DllReport
 import com.lsfg.android.session.NativeBridge
 import com.lsfg.android.session.KeepScreenRate
+import com.lsfg.android.session.ShizukuNeed
 import com.lsfg.android.session.SolidTouch
 import com.lsfg.android.ui.components.SegmentedChoice
 import com.lsfg.android.ui.components.Choice
@@ -619,6 +620,13 @@ fun OverlayDisplayScreen(nav: NavHostController) {
                     refreshConfigState(prefs)
                 },
             )
+            // Looks again every second, so that the switches appear as soon as Shizuku runs.
+            val locked by androidx.compose.runtime.produceState(ShizukuNeed.solidTouch(ctx) to ShizukuNeed.screenRate(ctx), state.captureSource) {
+                while (true) {
+                    value = ShizukuNeed.solidTouch(ctx) to ShizukuNeed.screenRate(ctx)
+                    kotlinx.coroutines.delay(1000)
+                }
+            }
             var solidTouch by remember { mutableStateOf(prefs.solidTouch()) }
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) ToggleRow(
                 icon = Icons.Filled.TouchApp,
@@ -630,6 +638,8 @@ fun OverlayDisplayScreen(nav: NavHostController) {
                     solidTouch = it
                     if (it) askForShizuku(ctx, state.captureSource)
                 },
+                needs = ShizukuNeed.TAG.takeIf { locked.first },
+                onNeeds = { askForShizuku(ctx, state.captureSource) },
             )
             var keepRate by remember { mutableStateOf(prefs.keepScreenRate()) }
             if (KeepScreenRate.available(ctx)) ToggleRow(
@@ -643,6 +653,8 @@ fun OverlayDisplayScreen(nav: NavHostController) {
                     KeepScreenRate.onSwitched(ctx)
                     if (it) askForShizuku(ctx, state.captureSource)
                 },
+                needs = ShizukuNeed.TAG.takeIf { locked.second },
+                onNeeds = { askForShizuku(ctx, state.captureSource) },
             )
             if (com.lsfg.android.session.PermissionsHelper.hasAccessibilityService(ctx)) ToggleRow(
                 icon = Icons.Filled.TouchApp,

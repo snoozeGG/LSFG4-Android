@@ -22,6 +22,8 @@ object SolidTouch {
     @Volatile var active = false
         private set
     @Volatile private var failed = false
+    /** Shizuku or root is connected to this session. */
+    val connected get() = service != null
 
     fun attach(ctx: Context, s: IShizukuCaptureService?) {
         service = s
@@ -101,7 +103,7 @@ object SolidTouch {
     /** One line for the in-game menu. */
     fun status(ctx: Context): String = when {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> "Not needed on this Android version."
-        !LsfgPreferences(ctx).solidTouch() -> "Needs Shizuku or root. Removes the ghosting."
+        !LsfgPreferences(ctx).solidTouch() -> "Removes the ghosting."
         !LsfgPreferences(ctx).touchModeOn() -> "Starts when Touch mode is on."
         active -> "On. The overlay is solid and taps reach the game."
         failed -> "This phone didn't allow it, so the ghosting stays."

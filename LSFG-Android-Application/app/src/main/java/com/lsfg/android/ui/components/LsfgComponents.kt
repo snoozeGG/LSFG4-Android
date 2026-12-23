@@ -328,6 +328,7 @@ fun SessionCTA(
 
 /**
  * Row with leading icon, title, description, and trailing Material3 Switch.
+ * With [needs], a tag with that text stands in for a switch that is off, and a tap calls [onNeeds].
  */
 @Composable
 fun ToggleRow(
@@ -337,13 +338,16 @@ fun ToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    needs: String? = null,
+    onNeeds: () -> Unit = {},
 ) {
+    val locked = needs != null && !checked
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
-            .clickable { onCheckedChange(!checked) }
+            .clickable { if (locked) onNeeds() else onCheckedChange(!checked) }
             .padding(vertical = 10.dp, horizontal = 4.dp),
     ) {
         IconBadge(icon = icon, size = 36.dp)
@@ -353,6 +357,18 @@ fun ToggleRow(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+            )
+            // Under the title, so that a long description keeps its width.
+            if (locked) Text(
+                text = needs.orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier
+                    .padding(vertical = 4.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             )
             if (description != null) {
                 Spacer(Modifier.height(2.dp))
@@ -364,7 +380,7 @@ fun ToggleRow(
             }
         }
         Spacer(Modifier.size(8.dp))
-        Switch(
+        if (!locked) Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(

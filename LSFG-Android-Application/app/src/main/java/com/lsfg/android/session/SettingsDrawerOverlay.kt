@@ -625,7 +625,11 @@ class SettingsDrawerOverlay(
         val c = ControllerShortcut
         return when {
             !c.watching && LsfgAccessibilityService.instance == null ->
-                "The shortcut needs Shizuku (running and allowed) or root capture. Until then the icon stays visible."
+                when {
+                    ShizukuNeed.controllerShortcut(ctx) -> "Hides it while you play with a controller."
+                    hideIconWithController -> "Connecting to Shizuku…"
+                    else -> "Hides it while you play with a controller. L3 + R3 then opens this menu."
+                }
             c.watching && c.controllers == 0 && c.error.isNotEmpty() -> "Can't read the controller: ${c.error}"
             !shortcutReady() -> "No controller found. Connect one to use the shortcut."
             c.l3 || c.r3 -> "Pressed: " + listOfNotNull("L3".takeIf { c.l3 }, "R3".takeIf { c.r3 }).joinToString(" + ")

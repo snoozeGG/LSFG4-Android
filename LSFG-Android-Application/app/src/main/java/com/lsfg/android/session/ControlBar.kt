@@ -568,13 +568,21 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 host.paramsChanged()
                 host.rebuild()
             },
+            switch("Touch mode", cfg.touchMode, { "Turn off when you use a controller." }) {
+                prefs.setTouchMode(it)
+                soon()
+            },
+            // Only matters with Touch mode on, which its own line says.
+            switch("No ghosting in touch mode", prefs.solidTouch(), { SolidTouch.status(ctx) }, { ShizukuNeed.solidTouch(ctx) }) {
+                prefs.setSolidTouch(it)
+                soon()
+            },
+        ), listOfNotNull(
             switch("Remember for this game", cfg.perGameSettings) {
                 prefs.setPerGameSettings(it)
                 // Start from what is set now; changes during play are saved when the session ends.
                 if (it) cfg.targetPackage?.let { pkg -> prefs.saveProfile(pkg) }
             },
-            switch("Low fps notice", prefs.lowFpsNotice(), { "Once per session, when the game stays under 25 fps." }) { prefs.setLowFpsNotice(it) },
-        ), listOfNotNull(
             switch("GPU priority", cfg.gpuPriority, {
                 // The driver decides, and many refuse. Then the switch does nothing, so say it.
                 val engine = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
@@ -589,7 +597,6 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 prefs.setHdr(it)
                 changed()
             },
-            if (host.iconMode) switch("Hide icon with a controller", cfg.hideIconWithController, { host.shortcutText() }) { host.setIconHide(it) } else null,
             if (fp16) switch("FP16 shaders", cfg.framegenFp16) {
                 Log.i(TAG, "live: framegenFp16=$it")
                 prefs.setFramegenFp16(it)
@@ -604,30 +611,21 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         })
     }
 
-    private fun picture(b: LinearLayout, cfg: LsfgConfig) = columns(b, listOf(
-        switch("Touch mode", cfg.touchMode, { "Turn off when you use a controller." }) {
-            prefs.setTouchMode(it)
-            soon()
-        },
-        // Only matters with Touch mode on, which its own line says.
-        switch("No ghosting in touch mode", prefs.solidTouch(), { SolidTouch.status(ctx) }) {
-            prefs.setSolidTouch(it)
-            soon()
-        },
+    private fun picture(b: LinearLayout, cfg: LsfgConfig) = columns(b, listOfNotNull(
         switch("Anti-artifacts", cfg.antiArtifacts) {
             Log.i(TAG, "live: antiArtifacts=$it")
             prefs.setAntiArtifacts(it)
             runCatching { NativeBridge.setAntiArtifacts(it) }
         },
-    ), listOfNotNull(
         if (KeepScreenRate.available(ctx)) switch("Keep ${KeepScreenRate.highestHz(ctx)} Hz", prefs.keepScreenRate(), {
-            if (prefs.keepScreenRate()) KeepScreenRate.status(ctx) else "Needs Shizuku or root. Uses more battery."
-        }) {
+            if (prefs.keepScreenRate()) KeepScreenRate.status(ctx) else "For controllers. Uses more battery."
+        }, { ShizukuNeed.screenRate(ctx) }) {
             Log.i(TAG, "live: keepScreenRate=$it")
             prefs.setKeepScreenRate(it)
             KeepScreenRate.onSwitched(ctx)
             refresh()
         } else null,
+    ), listOfNotNull(
         if (lsfg4) switch("Cleaner motion", cfg.cleanMotion, { "For LSFG 4 without Adaptive." }) {
             prefs.setCleanMotion(it)
             runCatching { NativeBridge.setCleanMotion(it) }
@@ -697,6 +695,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 }
             },
             choice("Position", ScreenCorner.values().map { it to it.label.replace(" ", "\n") }, cfg.fpsCounterCorner) { prefs.setFpsCounterCorner(it) },
+            switch("Low fps notice", prefs.lowFpsNotice(), { "Once per session, when the game stays under 25 fps." }) { prefs.setLowFpsNotice(it) },
             switch("Frame timing graph", host.frameGraphOn) {
                 prefs.setFrameGraphEnabled(it)
                 host.setFrameGraph(it)
@@ -708,6 +707,11 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
             bar("Icon size", sizes.size, sizes.indexOfFirst { it >= cfg.iconSizeDp }.coerceAtLeast(0), { "${sizes[it]}" }) { host.setIconSize(sizes[it]) },
             bar("Icon opacity", alphas.size, alphas.indexOfFirst { it >= (cfg.iconOpacity * 100).toInt() }.coerceAtLeast(0), { "${alphas[it]}%" }) { host.setIconOpacity(alphas[it] / 100f) },
             switch("Fade icon when not touched", cfg.iconFadeWhenIdle) { host.setIconFade(it) },
+            switch("Hide icon with a controller", cfg.hideIconWithController, { host.shortcutText() }, { ShizukuNeed.controllerShortcut(ctx) }) {
+                host.setIconHide(it)
+                // Shizuku may have been started after the session.
+                if (it && !ControllerShortcut.watching) SolidTouch.connector?.invoke()
+            },
         ) else listOf(
             choice("Handle", listOf(DrawerEdge.LEFT to "Left", DrawerEdge.RIGHT to "Right", DrawerEdge.TOP to "Top", DrawerEdge.BOTTOM to "Bottom"), cfg.drawerEdge) { host.setHandleEdge(it) },
         ))
@@ -784,16 +788,37 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         }
     }
 
-    private fun switch(name: String, initial: Boolean, sub: (() -> String)? = null, onChange: (Boolean) -> Unit): View {
+    /** While [locked], a tag stands where the switch would be, and a tap says what to do. What is on already can always be turned off. */
+    private fun switch(name: String, initial: Boolean, sub: (() -> String)? = null, locked: (() -> Boolean)? = null, onChange: (Boolean) -> Unit): View {
         val pill = Pill(ctx, initial)
+        var asked = false
+        fun isLocked() = !pill.on && locked?.invoke() == true
         return row().apply {
             minimumHeight = dp(ROW)
-            addView(label(name, sub), LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(label(name, if (locked == null) sub else ({ if (asked && isLocked()) ShizukuNeed.todo() else sub?.invoke().orEmpty() })), LinearLayout.LayoutParams(0, WRAP, 1f))
             addView(pill, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(12) })
             asSwitch(this, name) { pill.on }
+            if (locked != null) {
+                val tag = text(ShizukuNeed.TAG, 12f, MUTED).apply {
+                    maxLines = 1
+                    background = shape(BUTTON, 14)
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                }
+                addView(tag, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(12) })
+                live {
+                    val l = isLocked()
+                    pill.visibility = if (l) View.GONE else View.VISIBLE
+                    tag.visibility = if (l) View.VISIBLE else View.GONE
+                    contentDescription = if (l) "$name, ${ShizukuNeed.TAG}" else name
+                }
+            }
             setOnClickListener {
-                pill.set(!pill.on)
-                onChange(pill.on)
+                if (isLocked()) {
+                    asked = !asked
+                } else {
+                    pill.set(!pill.on)
+                    onChange(pill.on)
+                }
                 refresh()
             }
         }

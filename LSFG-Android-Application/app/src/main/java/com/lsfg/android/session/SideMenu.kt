@@ -55,10 +55,13 @@ class SideMenu(private val ctx: Context, private val host: InGameMenu.Host) : In
     private val handler = Handler(Looper.getMainLooper())
     /** How to close the open section of each parent; only one is open at a time. */
     private val openSections = HashMap<LinearLayout, () -> Unit>()
+    /** Swaps the switches that need Shizuku for a tag, and back. */
+    private val locks = ArrayList<() -> Unit>()
     override fun refresh() {
-        keepRateHint?.text = KeepScreenRate.status(ctx)
-        solidTouchHint?.text = SolidTouch.status(ctx)
-        shortcutHint?.text = host.shortcutText()
+        locks.forEach { it() }
+        keepRateHint?.text = keepRateText()
+        solidTouchHint?.text = solidTouchText()
+        shortcutHint?.text = shortcutLine()
         refreshLowFpsHint()
         refreshTimingHint()
         refreshTextFixStatus()
@@ -77,6 +80,7 @@ class SideMenu(private val ctx: Context, private val host: InGameMenu.Host) : In
     override fun onOpened() = bringFoundIntoView()
 
     override fun build(space: InGameMenu.Space): View {
+        locks.clear()
         openSections.clear()
         val prefs = LsfgPreferences(ctx)
         val initial = prefs.load()
@@ -337,11 +341,12 @@ class SideMenu(private val ctx: Context, private val host: InGameMenu.Host) : In
         solidBox.addView(switchRow(
             label = "No ghosting in touch mode",
             initial = prefs.solidTouch(),
+            locked = { ShizukuNeed.solidTouch(ctx) },
         ) {
             prefs.setSolidTouch(it)
             refreshSolidTouchHint()
         })
-        solidBox.addView(hint(SolidTouch.status(ctx)).also { solidTouchHint = it })
+        solidBox.addView(hint(solidTouchText()).also { solidTouchHint = it })
         frameGenSection.addView(solidBox)
 
         panel.addView(divider())
@@ -351,13 +356,14 @@ class SideMenu(private val ctx: Context, private val host: InGameMenu.Host) : In
             moreSection.addView(switchRow(
                 label = "Keep screen at ${KeepScreenRate.highestHz(ctx)} Hz",
                 initial = prefs.keepScreenRate(),
+                locked = { ShizukuNeed.screenRate(ctx) },
             ) {
                 Log.i(TAG, "live: keepScreenRate=$it")
                 prefs.setKeepScreenRate(it)
                 KeepScreenRate.onSwitched(ctx)
-                keepRateHint?.text = KeepScreenRate.status(ctx)
+                keepRateHint?.text = keepRateText()
             })
-            moreSection.addView(hint(KeepScreenRate.status(ctx)).also { keepRateHint = it })
+            moreSection.addView(hint(keepRateText()).also { keepRateHint = it })
         }
         if (lsfg4Available) {
             moreSection.addView(switchRow(
@@ -572,9 +578,14 @@ class SideMenu(private val ctx: Context, private val host: InGameMenu.Host) : In
 
     /** The change happens in another process; look again once it had time to. */
     private fun refreshSolidTouchHint() {
-        solidTouchHint?.text = SolidTouch.status(ctx)
-        handler.postDelayed({ solidTouchHint?.text = SolidTouch.status(ctx) }, 700)
+        solidTouchHint?.text = solidTouchText()
+        handler.postDelayed({ solidTouchHint?.text = solidTouchText() }, 700)
     }
+
+    private val stored by lazy { LsfgPreferences(ctx) }
+    private fun solidTouchText() = if (!stored.solidTouch() && ShizukuNeed.solidTouch(ctx)) ShizukuNeed.todo() else SolidTouch.status(ctx)
+    private fun keepRateText() = if (!stored.keepScreenRate() && ShizukuNeed.screenRate(ctx)) ShizukuNeed.todo() else KeepScreenRate.status(ctx)
+    private fun shortcutLine() = if (!stored.load().hideIconWithController && ShizukuNeed.controllerShortcut(ctx)) ShizukuNeed.todo() else host.shortcutText()
 
     private fun brandMark(): View {
         val size = dp(26)
@@ -1446,10 +1457,11 @@ class SideMenu(private val ctx: Context, private val host: InGameMenu.Host) : In
         parent.addView(switchRow("Fade when not touched", initial.iconFadeWhenIdle) {
             host.setIconFade(it)
         })
-        parent.addView(switchRow("Hide while a controller is connected", initial.hideIconWithController) {
+        parent.addView(switchRow("Hide while a controller is connected", initial.hideIconWithController, { ShizukuNeed.controllerShortcut(ctx) }) {
             host.setIconHide(it)
+            if (it && !ControllerShortcut.watching) SolidTouch.connector?.invoke()
         })
-        parent.addView(hint(host.shortcutText()).also { shortcutHint = it })
+        parent.addView(hint(shortcutLine()).also { shortcutHint = it })
     }
 
     private fun sliderRow(labelText: String, valueView: TextView): View {
@@ -1526,7 +1538,7 @@ class SideMenu(private val ctx: Context, private val host: InGameMenu.Host) : In
         }
     }
 
-    private fun switchRow(label: String, initial: Boolean, onChange: (Boolean) -> Unit): View {
+    private fun switchRow(label: String, initial: Boolean, locked: (() -> Boolean)? = null, onChange: (Boolean) -> Unit): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1557,6 +1569,23 @@ class SideMenu(private val ctx: Context, private val host: InGameMenu.Host) : In
         }
         row.addView(lbl)
         row.addView(sw)
+        if (locked != null) {
+            val tag = TextView(ctx).apply {
+                text = ShizukuNeed.TAG
+                setTextColor(COLOR_ON_SURFACE_MUTED)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                background = android.graphics.drawable.GradientDrawable().apply { setColor(COLOR_TRACK_BG); cornerRadius = dp(12).toFloat() }
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+            }
+            row.addView(tag)
+            val update = {
+                val l = !sw.isChecked && locked()
+                sw.visibility = if (l) View.GONE else View.VISIBLE
+                tag.visibility = if (l) View.VISIBLE else View.GONE
+            }
+            update()
+            locks += update
+        }
         return row
     }
 

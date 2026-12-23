@@ -172,7 +172,7 @@ object KeepScreenRate {
         val saver = runCatching { (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode }.getOrDefault(false)
         return when {
             !LsfgPreferences(ctx).keepScreenRate() ->
-                "Needs Shizuku or root. For controller players: the phone slows the screen when you don't touch it. Uses more battery."
+                "For controller players: the phone slows the screen when you don't touch it. Uses more battery."
             failed -> "This phone didn't allow it. Its own settings are back." + if (saver) " Power saving is on; turn it off and try again." else ""
             watch != null && works -> "Working. The screen stays at $hz Hz."
             watch != null && hz > 0 -> "Checking. The screen is at $hz Hz now. Close the menu and don't touch the screen for half a minute."
