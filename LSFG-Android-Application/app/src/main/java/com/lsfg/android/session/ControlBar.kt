@@ -561,7 +561,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         // Only when the GPU can run them and they have been prepared.
         val fp16 = runCatching { NativeBridge.isFramegenFp16Supported(File(ctx.filesDir, "spirv").absolutePath) }.getOrDefault(false)
         columns(b, listOf(
-            choice("Preset", QuickPreset.values().map { it to it.label }, preset, { if (prefs.load().activePreset() == null) "Custom" else "" }) {
+            choice("Preset", QuickPreset.values().map { it to it.label }, preset, { if (prefs.load().activePreset() == null) "Custom" else "" }, { prefs.load().activePreset() }) {
                 Log.i(TAG, "live: preset=$it")
                 prefs.applyPreset(it)
                 host.setPaused(false)
@@ -573,11 +573,6 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 // Start from what is set now; changes during play are saved when the session ends.
                 if (it) cfg.targetPackage?.let { pkg -> prefs.saveProfile(pkg) }
             },
-            switch("HDR mode", cfg.hdrMode) {
-                Log.i(TAG, "live: hdr=$it")
-                prefs.setHdr(it)
-                changed()
-            },
         ), listOfNotNull(
             switch("GPU priority", cfg.gpuPriority, {
                 // The driver decides, and many refuse. Then the switch does nothing, so say it.
@@ -586,6 +581,11 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
             }) {
                 Log.i(TAG, "live: gpuPriority=$it")
                 prefs.setGpuPriority(it)
+                changed()
+            },
+            switch("HDR mode", cfg.hdrMode) {
+                Log.i(TAG, "live: hdr=$it")
+                prefs.setHdr(it)
                 changed()
             },
             if (fp16) switch("FP16 shaders", cfg.framegenFp16) {
@@ -807,8 +807,8 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         addView(value, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(4) })
     }
 
-    /** All choices in view, the one in use in white. */
-    private fun <T> choice(name: String, options: List<Pair<T, String>>, initial: T?, sub: (() -> String)? = null, onPick: (T) -> Unit): View = row().apply {
+    /** All choices in view, the one in use in white. [now] is for a choice that other settings can change. */
+    private fun <T> choice(name: String, options: List<Pair<T, String>>, initial: T?, sub: (() -> String)? = null, now: (() -> T?)? = null, onPick: (T) -> Unit): View = row().apply {
         minimumHeight = dp(ROW)
         var selected = initial
         addView(label(name, sub), LinearLayout.LayoutParams(0, WRAP, 1f))
@@ -838,6 +838,13 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
             addView(c, LinearLayout.LayoutParams(WRAP, dp(ROW)))
         }
         paint()
+        if (now != null) live {
+            val real = now()
+            if (real != selected) {
+                selected = real
+                paint()
+            }
+        }
     }
 
     private fun paragraph(s: String) = text(s, 13f, SOFT).apply {
