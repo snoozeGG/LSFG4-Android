@@ -687,6 +687,7 @@ class LsfgForegroundService : Service() {
             ).also {
                 it.start()
                 dr.setLowFpsSource { monitor?.lowFps ?: 0 }
+                dr.setGameFpsSource { monitor?.gameFps ?: 0 }
             }
         }
     }

@@ -69,6 +69,8 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         fun shortcutText(): String
         /** The game's own fps while it is low, else 0. */
         fun lowFps(): Int
+        /** The game's own fps, 0 while unknown. */
+        fun gameFps(): Int
         val fpsCounterOn: Boolean
         val frameGraphOn: Boolean
         val iconMode: Boolean
@@ -78,7 +80,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
     /** Where the bar goes. Sizes in px; the insets keep it off the navigation bar. */
     data class Space(val width: Int, val height: Int, val left: Int = 0, val right: Int = 0, val top: Int = 0, val bottom: Int = 0, val atTop: Boolean = false)
 
-    enum class Tab(val label: String) { FRAMES("Frames"), PICTURE("Picture"), TIMING("Timing"), DISPLAY("Display"), MORE("More") }
+    enum class Tab(val label: String) { GENERAL("General"), PICTURE("Picture"), TIMING("Timing"), DISPLAY("Display") }
 
     private val prefs = LsfgPreferences(ctx)
     private val handler = Handler(Looper.getMainLooper())
@@ -86,12 +88,14 @@ class ControlBar(private val ctx: Context, private val host: Host) {
     private var modelsOpen = false
     private var modelsCard: View? = null
     private var modelButton: TextView? = null
-    private var tab = Tab.FRAMES
+    private var tab = Tab.GENERAL
     private var askingFinder = false
     private var found: SettingsFinder.Result? = null
 
     private var space = Space(0, 0)
     private var wide = true
+    /** A small phone held sideways has no room for everything in one row. */
+    private val twoRows get() = wide && space.width / density() < ONE_ROW_DP * textScale().coerceAtLeast(1f)
     private var optionsCard: View? = null
     private var optionsButton: ImageView? = null
     private var tabStrip: LinearLayout? = null
@@ -173,7 +177,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         found = r
         optionsOpen = true
         askingFinder = false
-        tab = Tab.FRAMES
+        tab = Tab.GENERAL
     }
 
     /** The menu closed: next time it opens without the list of models. */
@@ -181,24 +185,41 @@ class ControlBar(private val ctx: Context, private val host: Host) {
 
     // --- the bar ------------------------------------------------------------------------------
 
-    private fun wideBar(cfg: LsfgConfig): View = row().apply {
-        background = card(24)
-        minimumHeight = dp(72)
-        setPadding(dp(14), 0, dp(8), 0)
+    private fun wideBar(cfg: LsfgConfig): View {
+        if (!twoRows) return row().apply {
+            background = card(24)
+            minimumHeight = dp(BAR)
+            setPadding(dp(14), 0, dp(8), 0)
+            addRate(this, cfg)
+            addPicture(this, cfg)
+            addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)))
+        }
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = card(24)
+            setPadding(dp(14), dp(4), dp(8), dp(4))
+            addView(row().apply {
+                addRate(this, cfg)
+                addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)))
+            }, LinearLayout.LayoutParams(MATCH, dp(64)))
+            addView(row().apply { addPicture(this, cfg) }, LinearLayout.LayoutParams(MATCH, dp(54)))
+        }
+    }
+
+    private fun addRate(bar: LinearLayout, cfg: LsfgConfig) = bar.apply {
         addView(genSwitch(cfg), LinearLayout.LayoutParams(WRAP, dp(56)))
-        val value = text("", 20f, TEXT, bold = true).apply { maxLines = 1 }
+        if (lsfg4) addView(modeChoice(cfg), LinearLayout.LayoutParams(Math.round(dp(74) * textScale()), dp(60)).apply { leftMargin = dp(14) })
+        val value = text("", 15f, TEXT).apply { maxLines = 1 }
         // A fixed width, so that the slider stays put while its number changes.
         addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            addView(row().apply {
-                isBaselineAligned = true
-                gravity = Gravity.START
-                addView(value)
-                addView(unitText(cfg, 13f), LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(4) })
-            })
             addView(text("", 13f, MUTED).apply { maxLines = 1 }.also { note = it })
-        }, LinearLayout.LayoutParams(Math.round(dp(98) * textScale()), WRAP).apply { leftMargin = dp(12) })
-        addView(heroSlider(cfg, value), LinearLayout.LayoutParams(0, dp(56), 1.5f))
+            addView(value)
+        }, LinearLayout.LayoutParams(Math.round(dp(72) * textScale()), WRAP).apply { leftMargin = dp(16) })
+        addView(heroSlider(cfg, value), LinearLayout.LayoutParams(0, dp(56), 1.25f))
+    }
+
+    private fun addPicture(bar: LinearLayout, cfg: LsfgConfig) = bar.apply {
         val detail = text("", 15f, TEXT)
         addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -208,7 +229,6 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         addView(detailSlider(cfg, detail), LinearLayout.LayoutParams(0, dp(56), 1f))
         addView(modelButton(cfg), LinearLayout.LayoutParams(dp(88), dp(48)).apply { leftMargin = dp(4) })
         addView(optionsButton(), LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) })
-        addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)))
     }
 
     private fun narrowBar(cfg: LsfgConfig): View = LinearLayout(ctx).apply {
@@ -218,12 +238,13 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             addView(value)
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(unitText(cfg, 15f))
+                addView(text(if (targetsFps(cfg)) "Target fps" else "Frame rate", 15f, TEXT).apply { maxLines = 1 })
                 addView(text("", 13f, MUTED).apply { maxLines = 1 }.also { note = it })
             }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(12) })
             addView(genSwitch(cfg), LinearLayout.LayoutParams(WRAP, dp(48)))
             addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)).apply { rightMargin = -dp(12) })
         }, LinearLayout.LayoutParams(MATCH, dp(52)))
+        if (lsfg4) addView(modeChoice(cfg), LinearLayout.LayoutParams(MATCH, dp(44)).apply { topMargin = dp(4) })
         // The slider pads itself by half its handle, so pull it out to line up with the text.
         addView(heroSlider(cfg, value), LinearLayout.LayoutParams(MATCH, dp(44)).apply { leftMargin = -dp(4); rightMargin = -dp(4) })
         val detail = text("", 15f, MUTED).apply { gravity = Gravity.END; minWidth = dp(34) }
@@ -290,6 +311,35 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         }
     }
 
+    /** Fixed or Adaptive: both names in view, the one in use lit up. */
+    private fun modeChoice(cfg: LsfgConfig): View = LinearLayout(ctx).apply {
+        orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        background = shape(BUTTON, if (wide) 14 else 16)
+        dp(3).let { setPadding(it, it, it, it) }
+        for ((adaptive, name) in listOf(false to "Fixed", true to "Adaptive")) {
+            // 3.1 can't be adaptive: there Fixed is what really runs.
+            val on = targetsFps(cfg) == adaptive
+            addView(text(name, if (wide) 13f else 14f, if (on) WHITE else MUTED, bold = true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                background = shape(if (on) CHOSEN else Color.TRANSPARENT, if (wide) 11 else 13)
+                isSelected = on
+                asButton(this)
+                setOnClickListener {
+                    if (on) return@setOnClickListener
+                    Log.i(TAG, "live: adaptive=$adaptive")
+                    if (adaptive && prefs.load().model(lsfg4) != Model.Lsfg4) {
+                        prefs.setModel(Model.Lsfg4)
+                        runCatching { android.widget.Toast.makeText(ctx, "Switched to LSFG 4. Adaptive needs it.", android.widget.Toast.LENGTH_SHORT).show() }
+                    }
+                    prefs.setAdaptiveEnabled(adaptive)
+                    host.paramsChanged()
+                    host.rebuild()
+                }
+            }, if (wide) LinearLayout.LayoutParams(MATCH, 0, 1f) else LinearLayout.LayoutParams(0, MATCH, 1f))
+        }
+    }
+
     private fun detailSlider(cfg: LsfgConfig, value: TextView): View {
         fun flow(i: Int) = 0.25f + i * 0.05f
         var applied = Math.round((cfg.flowScale - 0.25f) / 0.05f).coerceIn(0, 15)
@@ -325,7 +375,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = shape(if (on) if (withNotes) BUTTON_ON else 0xFF55555A.toInt() else Color.TRANSPARENT, if (withNotes) 15 else 13)
+                background = shape(if (on) if (withNotes) BUTTON_ON else CHOSEN else Color.TRANSPARENT, if (withNotes) 15 else 13)
                 addView(text(name(m), if (withNotes) 15f else 14f, if (on) WHITE else MUTED, bold = true).apply { maxLines = 1; gravity = Gravity.CENTER })
                 if (withNotes) addView(text(when (m) { Model.Lsfg4 -> "Newest"; Model.Quality31 -> "Lighter"; else -> "Lightest" }, 12f, MUTED).apply { maxLines = 1; gravity = Gravity.CENTER })
                 isSelected = on
@@ -406,18 +456,20 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         optionsCard?.let { appear(it, open) }
     }
 
-    /** Says what the big number is. */
-    private fun unitText(cfg: LsfgConfig, size: Float) =
-        text(if (targetsFps(cfg)) (if (wide) "fps" else "Target fps") else if (wide) "frame rate" else "Frame rate", size, if (wide) SOFT else TEXT).apply { maxLines = 1 }
-
-    /** What the number does: to a 30 fps game, as far as the screen can show it. */
+    /** On a bar: what the number is. On the card there is also room for what it does to the running game, as far as the screen can show it. */
     private fun updateNote(dragged: Int? = null) {
         val cfg = prefs.load()
         if (dragged != null) multiplier = dragged
         note?.text = when {
             !cfg.lsfgEnabled -> "Paused"
-            targetsFps(cfg) -> if (wide) "target" else "Adds what is missing"
-            else -> "30 → ${(30 * multiplier).coerceAtMost(host.refreshHz.coerceAtLeast(60))} fps"
+            targetsFps(cfg) -> if (wide) "Target fps" else "Adds what is missing"
+            cfg.adaptiveEnabled -> "Frame rate"
+            wide -> "Frame rate"
+            else -> {
+                // Until the game has been measured, the usual 30 fps stands in for it.
+                val game = host.gameFps().takeIf { it > 0 } ?: 30
+                "$game → ${(game * multiplier).coerceAtMost(host.refreshHz.coerceAtLeast(60)).coerceAtLeast(game)} fps"
+            }
         }
     }
 
@@ -450,10 +502,10 @@ class ControlBar(private val ctx: Context, private val host: Host) {
                 addView(finder)
                 addView(end, LinearLayout.LayoutParams(WRAP, dp(44)).apply { leftMargin = dp(20) })
             })
-            addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(3 * ROW), free - dp(72 + 6 + 44 + 14)).coerceAtLeast(dp(ROW))))
+            addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(3 * ROW), free - dp((if (twoRows) 126 else BAR) + 6 + 44 + 14)).coerceAtLeast(dp(ROW))))
         } else {
             addView(strip, LinearLayout.LayoutParams(MATCH, dp(48)).apply { leftMargin = -dp(8); rightMargin = -dp(8) })
-            addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(6 * ROW), free - dp(222 + 48 + 52)).coerceAtLeast(dp(2 * ROW))))
+            addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(6 * ROW), free - dp(270 + 48 + 52)).coerceAtLeast(dp(2 * ROW))))
             addView(row().apply {
                 addView(finder)
                 addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
@@ -491,11 +543,10 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         val cfg = prefs.load()
         if (askingFinder) askFinder(b)
         else when (tab) {
-            Tab.FRAMES -> frames(b, cfg)
-            Tab.PICTURE -> grid(b, picture(cfg))
-            Tab.TIMING -> grid(b, timing(cfg))
-            Tab.DISPLAY -> grid(b, display(cfg))
-            Tab.MORE -> grid(b, more(cfg))
+            Tab.GENERAL -> general(b, cfg)
+            Tab.PICTURE -> picture(b, cfg)
+            Tab.TIMING -> timing(b, cfg)
+            Tab.DISPLAY -> display(b, cfg)
         }
     }
 
@@ -511,7 +562,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         }, "Cancel" to { askingFinder = false; showTab() }))
     }
 
-    private fun frames(b: LinearLayout, cfg: LsfgConfig) {
+    private fun general(b: LinearLayout, cfg: LsfgConfig) {
         found?.let { r ->
             b.addView(paragraph(SettingsFinder.text(r)))
             if (r is SettingsFinder.Result.Found) b.addView(buttons("Use these" to {
@@ -524,20 +575,9 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             }, "Not now" to { found = null; showTab() }))
         }
         val preset = cfg.activePreset()
-        grid(b, listOf(
-            switch("Adaptive", cfg.adaptiveEnabled, {
-                val c = prefs.load()
-                when {
-                    !c.adaptiveEnabled -> "Aims for a target fps."
-                    targetsFps(c) -> "The first slider now sets the target fps."
-                    else -> "Needs LSFG 4. With 3.1 the multiplier is used."
-                }
-            }) {
-                Log.i(TAG, "live: adaptive=$it")
-                prefs.setAdaptiveEnabled(it)
-                host.paramsChanged()
-                host.rebuild()
-            },
+        // Only when the GPU can run them and they have been prepared.
+        val fp16 = runCatching { NativeBridge.isFramegenFp16Supported(File(ctx.filesDir, "spirv").absolutePath) }.getOrDefault(false)
+        columns(b, listOf(
             choice("Preset", QuickPreset.values().map { it to it.label }, preset, { if (prefs.load().activePreset() == null) "Custom" else "" }) {
                 Log.i(TAG, "live: preset=$it")
                 prefs.applyPreset(it)
@@ -550,6 +590,26 @@ class ControlBar(private val ctx: Context, private val host: Host) {
                 // Start from what is set now; changes during play are saved when the session ends.
                 if (it) cfg.targetPackage?.let { pkg -> prefs.saveProfile(pkg) }
             },
+            switch("HDR mode", cfg.hdrMode) {
+                Log.i(TAG, "live: hdr=$it")
+                prefs.setHdr(it)
+                changed()
+            },
+        ), listOfNotNull(
+            switch("GPU priority", cfg.gpuPriority, {
+                // The driver decides, and many refuse. Then the switch does nothing, so say it.
+                val engine = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
+                if (prefs.load().gpuPriority && engine.startsWith("LSFG") && " · priority" !in engine) "This phone doesn't allow it, so it has no effect here." else "Can lower the delay."
+            }) {
+                Log.i(TAG, "live: gpuPriority=$it")
+                prefs.setGpuPriority(it)
+                changed()
+            },
+            if (fp16) switch("FP16 shaders", cfg.framegenFp16) {
+                Log.i(TAG, "live: framegenFp16=$it")
+                prefs.setFramegenFp16(it)
+                changed()
+            } else null,
         ))
         b.addView(paragraph("").also { tv ->
             live {
@@ -559,15 +619,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         })
     }
 
-    private fun picture(cfg: LsfgConfig) = listOfNotNull(
-        if (KeepScreenRate.available(ctx)) switch("Keep ${KeepScreenRate.highestHz(ctx)} Hz", prefs.keepScreenRate(), {
-            if (prefs.keepScreenRate()) KeepScreenRate.status(ctx) else "Needs Shizuku or root. Uses more battery."
-        }) {
-            Log.i(TAG, "live: keepScreenRate=$it")
-            prefs.setKeepScreenRate(it)
-            KeepScreenRate.onSwitched(ctx)
-            refresh()
-        } else null,
+    private fun picture(b: LinearLayout, cfg: LsfgConfig) = columns(b, listOf(
         switch("Touch mode", cfg.touchMode, { "Turn off when you use a controller." }) {
             prefs.setTouchMode(it)
             soon()
@@ -577,6 +629,20 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             prefs.setSolidTouch(it)
             soon()
         },
+        switch("Anti-artifacts", cfg.antiArtifacts) {
+            Log.i(TAG, "live: antiArtifacts=$it")
+            prefs.setAntiArtifacts(it)
+            runCatching { NativeBridge.setAntiArtifacts(it) }
+        },
+    ), listOfNotNull(
+        if (KeepScreenRate.available(ctx)) switch("Keep ${KeepScreenRate.highestHz(ctx)} Hz", prefs.keepScreenRate(), {
+            if (prefs.keepScreenRate()) KeepScreenRate.status(ctx) else "Needs Shizuku or root. Uses more battery."
+        }) {
+            Log.i(TAG, "live: keepScreenRate=$it")
+            prefs.setKeepScreenRate(it)
+            KeepScreenRate.onSwitched(ctx)
+            refresh()
+        } else null,
         if (lsfg4) switch("Cleaner motion", cfg.cleanMotion, { "For LSFG 4 without Adaptive." }) {
             prefs.setCleanMotion(it)
             runCatching { NativeBridge.setCleanMotion(it) }
@@ -589,17 +655,12 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             runCatching { NativeBridge.setTextFix(it) }
             refresh()
         } else null,
-        switch("Anti-artifacts", cfg.antiArtifacts) {
-            Log.i(TAG, "live: antiArtifacts=$it")
-            prefs.setAntiArtifacts(it)
-            runCatching { NativeBridge.setAntiArtifacts(it) }
-        },
-    )
+    ))
 
-    private fun timing(cfg: LsfgConfig): List<View> {
+    private fun timing(b: LinearLayout, cfg: LsfgConfig) {
         val p = pacing(cfg)
         val caps = listOf(30, 45, 60, 90, 120, 144, 0)
-        return listOf(
+        columns(b, listOf(
             choice("Style", listOf(PacingPreset.SMOOTH to "Smooth", PacingPreset.BALANCED to "Balanced", PacingPreset.LOW_LATENCY to "Low delay"),
                 cfg.pacingPreset, { if (prefs.load().pacingPreset == PacingPreset.CUSTOM) "Custom" else "" }) {
                 Log.i(TAG, "live: pacing=$it")
@@ -612,11 +673,6 @@ class ControlBar(private val ctx: Context, private val host: Host) {
                 prefs.setVsyncRefreshOverride(it)
                 if (prefs.load().vsyncAlignmentEnabled && it.hz > 0) setVsync(it.hz)
             },
-            bar("Fps limit", caps.size, caps.indexOf(cfg.targetFpsCap.coerceAtLeast(0)).let { if (it < 0) caps.size - 1 else it }, { if (caps[it] == 0) "None" else "${caps[it]}" }) {
-                prefs.setTargetFpsCap(caps[it])
-                pushPacing()
-            },
-            bar("Frames waiting", 5, p.queueDepth - 2, { "${it + 2}" }) { custom { q -> q.copy(queueDepth = it + 2) } },
             switch("Steadier frame timing", prefs.steadyTiming(), {
                 ScreenTimingText.status(runCatching { NativeBridge.getScreenTiming() }.getOrNull(), prefs.steadyTiming())
                     .ifEmpty { "Can reduce small stutters at 30 fps ×2." }
@@ -632,11 +688,20 @@ class ControlBar(private val ctx: Context, private val host: Host) {
                 if (!it) runCatching { NativeBridge.setVsyncPeriodNs(0L) }
                 else prefs.load().vsyncRefreshOverride.hz.let { hz -> if (hz > 0) setVsync(hz) }
             },
-        )
+        ), listOf(
+            bar("Fps limit", caps.size, caps.indexOf(cfg.targetFpsCap.coerceAtLeast(0)).let { if (it < 0) caps.size - 1 else it }, { if (caps[it] == 0) "None" else "${caps[it]}" }) {
+                prefs.setTargetFpsCap(caps[it])
+                pushPacing()
+            },
+            bar("Frames waiting", 5, p.queueDepth - 2, { "${it + 2}" }) { custom { q -> q.copy(queueDepth = it + 2) } },
+            bar("Timing average", 46, Math.round((p.emaAlpha - 0.05f) / 0.01f), { "%.2f".format(0.05f + it * 0.01f) }) { custom { q -> q.copy(emaAlpha = 0.05f + it * 0.01f) } },
+            bar("Outlier limit", 13, Math.round((p.outlierRatio - 2f) / 0.5f), { "%.1f×".format(2f + it * 0.5f) }) { custom { q -> q.copy(outlierRatio = 2f + it * 0.5f) } },
+            bar("VSYNC slack", 9, Math.round((p.vsyncSlackMs - 1f) / 0.5f), { "%.1f ms".format(1f + it * 0.5f) }) { custom { q -> q.copy(vsyncSlackMs = 1f + it * 0.5f) } },
+        ))
     }
 
-    private fun display(cfg: LsfgConfig): List<View> {
-        val rows = mutableListOf(
+    private fun display(b: LinearLayout, cfg: LsfgConfig) {
+        val counter = listOf(
             choice("Fps counter", listOf(null to "Off", FpsCounterStyle.SIMPLE to "Simple", FpsCounterStyle.DETAILED to "Detailed"),
                 cfg.fpsCounterStyle.takeIf { host.fpsCounterOn }) {
                 if (it != null) prefs.setFpsCounterStyle(it)
@@ -647,53 +712,22 @@ class ControlBar(private val ctx: Context, private val host: Host) {
                 }
             },
             choice("Position", ScreenCorner.values().map { it to it.label.replace(" ", "\n") }, cfg.fpsCounterCorner) { prefs.setFpsCounterCorner(it) },
-        )
-        if (host.iconMode) {
-            val sizes = (32..72 step 4).toList()
-            rows += bar("Icon size", sizes.size, sizes.indexOfFirst { it >= cfg.iconSizeDp }.coerceAtLeast(0), { "${sizes[it]}" }) { host.setIconSize(sizes[it]) }
-            val alphas = (15..100 step 5).toList()
-            rows += bar("Icon opacity", alphas.size, alphas.indexOfFirst { it >= (cfg.iconOpacity * 100).toInt() }.coerceAtLeast(0), { "${alphas[it]}%" }) { host.setIconOpacity(alphas[it] / 100f) }
-            rows += switch("Fade icon when not touched", cfg.iconFadeWhenIdle) { host.setIconFade(it) }
-            rows += switch("Hide icon with a controller", cfg.hideIconWithController, { host.shortcutText() }) { host.setIconHide(it) }
-        } else {
-            rows += choice("Handle", listOf(DrawerEdge.LEFT to "Left", DrawerEdge.RIGHT to "Right", DrawerEdge.TOP to "Top", DrawerEdge.BOTTOM to "Bottom"), cfg.drawerEdge) { host.setHandleEdge(it) }
-        }
-        rows += switch("Low fps notice", prefs.lowFpsNotice(), { "Once per session, when the game stays under 25 fps." }) { prefs.setLowFpsNotice(it) }
-        rows += switch("Frame timing graph", host.frameGraphOn) {
-            prefs.setFrameGraphEnabled(it)
-            host.setFrameGraph(it)
-        }
-        return rows
-    }
-
-    private fun more(cfg: LsfgConfig): List<View> {
-        val p = pacing(cfg)
-        // Only when the GPU can run them and they have been prepared.
-        val fp16 = runCatching { NativeBridge.isFramegenFp16Supported(File(ctx.filesDir, "spirv").absolutePath) }.getOrDefault(false)
-        return listOfNotNull(
-            switch("HDR mode", cfg.hdrMode) {
-                Log.i(TAG, "live: hdr=$it")
-                prefs.setHdr(it)
-                changed()
+            switch("Low fps notice", prefs.lowFpsNotice(), { "Once per session, when the game stays under 25 fps." }) { prefs.setLowFpsNotice(it) },
+            switch("Frame timing graph", host.frameGraphOn) {
+                prefs.setFrameGraphEnabled(it)
+                host.setFrameGraph(it)
             },
-            switch("GPU priority", cfg.gpuPriority, {
-                // The driver decides, and many refuse. Then the switch does nothing, so say it.
-                val engine = runCatching { NativeBridge.getEngineStatus() }.getOrDefault("")
-                if (prefs.load().gpuPriority && engine.startsWith("LSFG") && " · priority" !in engine) "This phone doesn't allow it, so it has no effect here." else "Can lower the delay."
-            }) {
-                Log.i(TAG, "live: gpuPriority=$it")
-                prefs.setGpuPriority(it)
-                changed()
-            },
-            if (fp16) switch("FP16 shaders", cfg.framegenFp16) {
-                Log.i(TAG, "live: framegenFp16=$it")
-                prefs.setFramegenFp16(it)
-                changed()
-            } else null,
-            bar("Timing average", 46, Math.round((p.emaAlpha - 0.05f) / 0.01f), { "%.2f".format(0.05f + it * 0.01f) }) { custom { q -> q.copy(emaAlpha = 0.05f + it * 0.01f) } },
-            bar("Outlier limit", 13, Math.round((p.outlierRatio - 2f) / 0.5f), { "%.1f×".format(2f + it * 0.5f) }) { custom { q -> q.copy(outlierRatio = 2f + it * 0.5f) } },
-            bar("VSYNC slack", 9, Math.round((p.vsyncSlackMs - 1f) / 0.5f), { "%.1f ms".format(1f + it * 0.5f) }) { custom { q -> q.copy(vsyncSlackMs = 1f + it * 0.5f) } },
         )
+        val sizes = (32..72 step 4).toList()
+        val alphas = (15..100 step 5).toList()
+        columns(b, counter, if (host.iconMode) listOf(
+            bar("Icon size", sizes.size, sizes.indexOfFirst { it >= cfg.iconSizeDp }.coerceAtLeast(0), { "${sizes[it]}" }) { host.setIconSize(sizes[it]) },
+            bar("Icon opacity", alphas.size, alphas.indexOfFirst { it >= (cfg.iconOpacity * 100).toInt() }.coerceAtLeast(0), { "${alphas[it]}%" }) { host.setIconOpacity(alphas[it] / 100f) },
+            switch("Fade icon when not touched", cfg.iconFadeWhenIdle) { host.setIconFade(it) },
+            switch("Hide icon with a controller", cfg.hideIconWithController, { host.shortcutText() }) { host.setIconHide(it) },
+        ) else listOf(
+            choice("Handle", listOf(DrawerEdge.LEFT to "Left", DrawerEdge.RIGHT to "Right", DrawerEdge.TOP to "Top", DrawerEdge.BOTTOM to "Bottom"), cfg.drawerEdge) { host.setHandleEdge(it) },
+        ))
     }
 
     // --- timing values ------------------------------------------------------------------------
@@ -714,7 +748,11 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         store(change(pacing(was)))
         prefs.setPacingPreset(PacingPreset.CUSTOM)
         pushPacing()
-        if (was.pacingPreset != PacingPreset.CUSTOM && tab == Tab.TIMING) showTab()
+        if (was.pacingPreset != PacingPreset.CUSTOM && tab == Tab.TIMING) {
+            val y = bodyScroll?.scrollY ?: 0
+            showTab()
+            bodyScroll?.let { it.post { it.scrollTo(0, y) } }
+        }
     }
 
     private fun pushPacing() {
@@ -738,17 +776,16 @@ class ControlBar(private val ctx: Context, private val host: Host) {
 
     // --- rows ---------------------------------------------------------------------------------
 
-    /** Two columns on a wide screen, one on a narrow one. */
-    private fun grid(parent: LinearLayout, rows: List<View>) {
+    /** Two columns on a wide screen, one below the other on a narrow one. What belongs together shares a column. */
+    private fun columns(parent: LinearLayout, left: List<View>, right: List<View>) {
         if (!wide) {
-            for (r in rows) parent.addView(r, LinearLayout.LayoutParams(MATCH, WRAP))
+            for (r in left + right) parent.addView(r, LinearLayout.LayoutParams(MATCH, WRAP))
             return
         }
-        rows.chunked(2).forEach { pair ->
-            parent.addView(LinearLayout(ctx).apply {
-                for (i in 0..1) addView(pair.getOrNull(i) ?: View(ctx), LinearLayout.LayoutParams(0, WRAP, 1f).apply { if (i == 1) leftMargin = dp(40) })
-            }, LinearLayout.LayoutParams(MATCH, WRAP))
-        }
+        for (i in 0 until maxOf(left.size, right.size)) parent.addView(LinearLayout(ctx).apply {
+            addView(left.getOrNull(i) ?: View(ctx), LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(right.getOrNull(i) ?: View(ctx), LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(40) })
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
     }
 
     private fun label(name: String, sub: (() -> String)?): View {
@@ -1015,12 +1052,15 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val WIDE_DP = 600
+        private const val ONE_ROW_DP = 740
+        private const val BAR = 72
         private const val MARGIN = 12
         private const val ROW = 44
 
         private const val CARD = 0xF51A1A1C.toInt()
         private const val BUTTON = 0xFF2E2E31.toInt()
         private const val BUTTON_ON = 0xFF3F3F43.toInt()
+        private const val CHOSEN = 0xFF55555A.toInt()
         private const val TRACK = 0xFF48484C.toInt()
         private const val OFF = 0xFF48484C.toInt()
         private const val WHITE = 0xFFFFFFFF.toInt()

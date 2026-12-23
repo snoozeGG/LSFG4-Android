@@ -30,6 +30,9 @@ class SessionMonitor(
     private var ticks = 0
 
     val lowFps: Int get() = low.lowFps
+    /** The game's own fps lately, 0 until it has moved for a few seconds. */
+    val gameFps: Int get() = game.fps
+    private val game = GameFps()
 
     private val tick = object : Runnable {
         override fun run() {
@@ -61,6 +64,7 @@ class SessionMonitor(
         lastPosted = posted
         if (!usable || !counts()) return
         stats.add(real, total, NativeBridge.getAverageLatencyMs(), NativeBridge.getWorkMs(), NativeBridge.getSourceMs())
+        game.add(real)
         if (now - startedMs > SETTLE_MS) low.add(real)
         if (low.lowFps > 0 && !noticeShown) {
             noticeShown = true
@@ -107,4 +111,24 @@ class SessionMonitor(
             ctx.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() }
         }.getOrDefault(pkg)
     }
+}
+
+/** The game's usual fps from readings once a second. A still picture doesn't count. */
+class GameFps {
+    private val last = ArrayDeque<Double>()
+
+    val fps: Int get() {
+        if (last.size < 3) return 0
+        val mid = last.sorted()[last.size / 2]
+        // 59.4 is a game at 60.
+        return COMMON.firstOrNull { kotlin.math.abs(mid - it) <= it * 0.05 } ?: Math.round(mid).toInt()
+    }
+
+    fun add(real: Double) {
+        if (real < SessionStats.MOVING_FPS) return
+        last.addLast(real)
+        if (last.size > 7) last.removeFirst()
+    }
+
+    private companion object { val COMMON = listOf(24, 30, 40, 45, 60, 90, 120) }
 }

@@ -85,6 +85,7 @@ class SettingsDrawerOverlay(
     private var iconHidden = false
     private var shortcutSeen = false
     private var lowFpsSource: () -> Int = { 0 }
+    private var gameFpsSource: () -> Int = { 0 }
     private var findSettings: (() -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fadeIcon = Runnable { animateIconAlpha(iconRestAlpha * IDLE_ALPHA_FACTOR) }
@@ -163,6 +164,7 @@ class SettingsDrawerOverlay(
         entryMode == OverlayMode.ICON_BUTTON && root != null && iconY + iconSizePx / 2 > screenH / 2
 
     fun setLowFpsSource(source: () -> Int) { lowFpsSource = source }
+    fun setGameFpsSource(source: () -> Int) { gameFpsSource = source }
 
     /** Puts the outcome of Find my settings in the menu. */
     fun showFoundSettings(r: SettingsFinder.Result) {
@@ -380,6 +382,7 @@ class SettingsDrawerOverlay(
         override fun rebuild() = rebuildPanel()
         override fun shortcutText() = this@SettingsDrawerOverlay.shortcutText()
         override fun lowFps() = lowFpsSource()
+        override fun gameFps() = gameFpsSource()
         override val fpsCounterOn get() = this@SettingsDrawerOverlay.fpsCounterOn
         override val frameGraphOn get() = this@SettingsDrawerOverlay.frameGraphOn
         override val iconMode get() = entryMode == OverlayMode.ICON_BUTTON
