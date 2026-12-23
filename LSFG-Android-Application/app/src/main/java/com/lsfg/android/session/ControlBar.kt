@@ -168,22 +168,19 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         val width = minOf(dp(104), (usable() - dp(18 + 46 + 10 + 16 + 10 + 48 + 12)) / 4)
         fun add(item: Item) = addView(item.view, LinearLayout.LayoutParams(width, dp(56)).apply { rightMargin = dp(4) })
 
+        // Two choices, so a tap goes straight to the other one. Without LSFG 4 only Fixed exists.
+        if (lsfg4) add(Item("Mode") { setAdaptive(!targetsFps(prefs.load())) }.apply { value(if (targetsFps(cfg)) "Adaptive" else "Fixed") })
+
         val rate = Item("Frame rate") { toggle(Tool.RATE) }
         note = rate.label
         add(rate)
         toolItems[Tool.RATE] = rate
-        toolCards[Tool.RATE] = sliderCard { show -> heroSlider(cfg) { show(it); rate.value(it) } }
+        toolCards[Tool.RATE] = sliderCard(if (targetsFps(cfg)) "120" else "8×") { show -> heroSlider(cfg) { show(it); rate.value(it) } }
 
         val detail = Item("Detail") { toggle(Tool.DETAIL) }
         add(detail)
         toolItems[Tool.DETAIL] = detail
-        toolCards[Tool.DETAIL] = sliderCard { show -> detailSlider(cfg) { show(it); detail.value(it) } }
-
-        if (lsfg4) add(Item("Adaptive") { setAdaptive(!targetsFps(prefs.load())) }.apply {
-            val on = targetsFps(cfg)
-            value(if (on) "On" else "Off")
-            asSwitch(view, "Adaptive") { on }
-        })
+        toolCards[Tool.DETAIL] = sliderCard("0.00") { show -> detailSlider(cfg) { show(it); detail.value(it) } }
 
         val model = Item("Model") { toggle(Tool.MODEL) }
         model.value(name(cfg.model(lsfg4)))
@@ -219,14 +216,15 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         }
     }
 
-    /** One slider with its value, for the item that is lit up on the bar. */
-    private fun sliderCard(slider: (show: (String) -> Unit) -> View): View = row().apply {
+    /** One slider with its value right beside it, for the item that is lit up on the bar. */
+    private fun sliderCard(widest: String, slider: (show: (String) -> Unit) -> View): View = row().apply {
         background = card(28)
         isClickable = true
-        setPadding(dp(12), 0, dp(22), 0)
-        val value = text("", 18f, TEXT, bold = true).apply { maxLines = 1; gravity = Gravity.END; minWidth = dp(46) }
+        setPadding(dp(12), 0, dp(24), 0)
+        val value = text("", 18f, TEXT, bold = true).apply { maxLines = 1 }
         addView(slider { value.text = it }, LinearLayout.LayoutParams(0, dp(56), 1f))
-        addView(value, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(6) })
+        // Just wide enough for the longest value, so that the slider keeps its length.
+        addView(value, LinearLayout.LayoutParams(Math.ceil(value.paint.measureText(widest).toDouble()).toInt() + dp(1), WRAP).apply { leftMargin = dp(2) })
     }
 
     private fun toggle(t: Tool) = setTool(if (tool == t) null else t)
@@ -467,7 +465,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
         val strip = clipped(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
         val finder = link("Find my settings", SOFT) { askingFinder = true; showTab() }
         val end = link("End session", RED) { host.endSession() }
-        val list = ScrollView(ctx).apply {
+        val list = CappedScroll(ctx).apply {
             isVerticalScrollBarEnabled = false // it would cover the values
             isVerticalFadingEdgeEnabled = true
             setFadingEdgeLength(dp(20))
@@ -485,10 +483,12 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 addView(finder)
                 addView(end, LinearLayout.LayoutParams(WRAP, dp(44)).apply { leftMargin = dp(20) })
             })
-            addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(3 * ROW), free - dp(BAR + 6 + 44 + 14)).coerceAtLeast(dp(ROW))))
+            list.cap = minOf(dp(3 * ROW + 18), free - dp(BAR + 6 + 44 + 14)).coerceAtLeast(dp(ROW))
+            addView(scroll, LinearLayout.LayoutParams(MATCH, WRAP))
         } else {
             addView(strip, LinearLayout.LayoutParams(MATCH, dp(48)).apply { leftMargin = -dp(8); rightMargin = -dp(8) })
-            addView(scroll, LinearLayout.LayoutParams(MATCH, minOf(dp(6 * ROW), free - dp(270 + 48 + 52)).coerceAtLeast(dp(2 * ROW))))
+            list.cap = minOf(dp(8 * ROW), free - dp(270 + 48 + 52)).coerceAtLeast(dp(2 * ROW))
+            addView(scroll, LinearLayout.LayoutParams(MATCH, WRAP))
             addView(row().apply {
                 addView(finder)
                 addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
@@ -498,7 +498,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
     }
 
     /** Keeps what scrolls inside its own space; the views around it let their children stick out. */
-    private fun clipped(v: View) = FrameLayout(ctx).apply { addView(v, FrameLayout.LayoutParams(MATCH, MATCH)) }
+    private fun clipped(v: View) = FrameLayout(ctx).apply { addView(v, FrameLayout.LayoutParams(MATCH, if (v is CappedScroll) WRAP else MATCH)) }
 
     private fun showTab() {
         val b = body ?: return
@@ -573,6 +573,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 // Start from what is set now; changes during play are saved when the session ends.
                 if (it) cfg.targetPackage?.let { pkg -> prefs.saveProfile(pkg) }
             },
+            switch("Low fps notice", prefs.lowFpsNotice(), { "Once per session, when the game stays under 25 fps." }) { prefs.setLowFpsNotice(it) },
         ), listOfNotNull(
             switch("GPU priority", cfg.gpuPriority, {
                 // The driver decides, and many refuse. Then the switch does nothing, so say it.
@@ -588,6 +589,7 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 prefs.setHdr(it)
                 changed()
             },
+            if (host.iconMode) switch("Hide icon with a controller", cfg.hideIconWithController, { host.shortcutText() }) { host.setIconHide(it) } else null,
             if (fp16) switch("FP16 shaders", cfg.framegenFp16) {
                 Log.i(TAG, "live: framegenFp16=$it")
                 prefs.setFramegenFp16(it)
@@ -695,7 +697,6 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
                 }
             },
             choice("Position", ScreenCorner.values().map { it to it.label.replace(" ", "\n") }, cfg.fpsCounterCorner) { prefs.setFpsCounterCorner(it) },
-            switch("Low fps notice", prefs.lowFpsNotice(), { "Once per session, when the game stays under 25 fps." }) { prefs.setLowFpsNotice(it) },
             switch("Frame timing graph", host.frameGraphOn) {
                 prefs.setFrameGraphEnabled(it)
                 host.setFrameGraph(it)
@@ -707,7 +708,6 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
             bar("Icon size", sizes.size, sizes.indexOfFirst { it >= cfg.iconSizeDp }.coerceAtLeast(0), { "${sizes[it]}" }) { host.setIconSize(sizes[it]) },
             bar("Icon opacity", alphas.size, alphas.indexOfFirst { it >= (cfg.iconOpacity * 100).toInt() }.coerceAtLeast(0), { "${alphas[it]}%" }) { host.setIconOpacity(alphas[it] / 100f) },
             switch("Fade icon when not touched", cfg.iconFadeWhenIdle) { host.setIconFade(it) },
-            switch("Hide icon with a controller", cfg.hideIconWithController, { host.shortcutText() }) { host.setIconHide(it) },
         ) else listOf(
             choice("Handle", listOf(DrawerEdge.LEFT to "Left", DrawerEdge.RIGHT to "Right", DrawerEdge.TOP to "Top", DrawerEdge.BOTTOM to "Bottom"), cfg.drawerEdge) { host.setHandleEdge(it) },
         ))
@@ -974,6 +974,12 @@ class ControlBar(private val ctx: Context, private val host: InGameMenu.Host) : 
 
     private fun density() = ctx.resources.displayMetrics.density
     private fun dp(v: Int) = Math.round(v * density())
+
+    /** As tall as its contents, up to [cap]; only what is taller scrolls. */
+    private class CappedScroll(ctx: Context) : ScrollView(ctx) {
+        var cap = Int.MAX_VALUE
+        override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST))
+    }
 
     /** An on/off switch in the bar's own look. */
     class Pill(ctx: Context, initial: Boolean) : View(ctx) {
