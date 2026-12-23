@@ -90,7 +90,8 @@ class SettingsDrawerOverlay(
     private var findSettings: (() -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fadeIcon = Runnable { animateIconAlpha(iconRestAlpha * IDLE_ALPHA_FACTOR) }
-    private val iconCheck = object : Runnable {
+    /** Follows Shizuku and controllers that come and go, whichever way the menu is opened. */
+    private val statusCheck = object : Runnable {
         override fun run() {
             updateIconHidden()
             SolidTouch.retry(ctx)
@@ -311,8 +312,8 @@ class SettingsDrawerOverlay(
         if (entryMode == OverlayMode.ICON_BUTTON) {
             showPausedLook(!prefs.lsfgEnabled)
             scheduleIconFade()
-            mainHandler.post(iconCheck)
         }
+        mainHandler.post(statusCheck)
     }
 
     fun hide() {
