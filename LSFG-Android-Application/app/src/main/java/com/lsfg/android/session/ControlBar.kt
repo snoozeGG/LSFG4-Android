@@ -99,6 +99,8 @@ class ControlBar(private val ctx: Context, private val host: Host) {
     private var bodyScroll: ScrollView? = null
     private var genPill: Pill? = null
     private var note: TextView? = null
+    /** As the slider shows it, also while it is being dragged. */
+    private var multiplier = 2
     /** Status lines that follow what is really happening. */
     private val live = mutableListOf<() -> Unit>()
 
@@ -144,6 +146,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
             for (p in if (space.atTop) listOf(bar, options) else listOf(options, bar)) column.addView(p, LinearLayout.LayoutParams(MATCH, WRAP))
         }
         showTab()
+        updateNote()
         val usable = space.width - space.left - space.right - 2 * dp(MARGIN)
         return FrameLayout(ctx).apply {
             setPadding(space.left + dp(MARGIN), space.top + dp(MARGIN), space.right + dp(MARGIN), space.bottom + dp(MARGIN))
@@ -154,7 +157,10 @@ class ControlBar(private val ctx: Context, private val host: Host) {
     private var gapView: View? = null
 
     /** Updates the status lines, about every two seconds. */
-    fun refresh() = live.toList().forEach { it() }
+    fun refresh() {
+        live.toList().forEach { it() }
+        updateNote() // the screen may have changed its rate
+    }
 
     /** The icon was held, or something else paused frame generation. */
     fun showPaused(paused: Boolean) {
@@ -180,8 +186,18 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         minimumHeight = dp(72)
         setPadding(dp(14), 0, dp(8), 0)
         addView(genSwitch(cfg), LinearLayout.LayoutParams(WRAP, dp(56)))
-        val value = heroText(28f).apply { gravity = Gravity.CENTER; minWidth = dp(50) }
-        addView(value, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(8) })
+        val value = text("", 20f, TEXT, bold = true).apply { maxLines = 1 }
+        // A fixed width, so that the slider stays put while its number changes.
+        addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row().apply {
+                isBaselineAligned = true
+                gravity = Gravity.START
+                addView(value)
+                addView(unitText(cfg, 13f), LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(4) })
+            })
+            addView(text("", 13f, MUTED).apply { maxLines = 1 }.also { note = it })
+        }, LinearLayout.LayoutParams(Math.round(dp(98) * textScale()), WRAP).apply { leftMargin = dp(12) })
         addView(heroSlider(cfg, value), LinearLayout.LayoutParams(0, dp(56), 1.5f))
         val detail = text("", 15f, TEXT)
         addView(LinearLayout(ctx).apply {
@@ -200,11 +216,14 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         val value = heroText(34f)
         addView(row().apply {
             addView(value)
-            addView(text("", 14f, MUTED).also { note = it }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(12) })
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(unitText(cfg, 15f))
+                addView(text("", 13f, MUTED).apply { maxLines = 1 }.also { note = it })
+            }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(12) })
             addView(genSwitch(cfg), LinearLayout.LayoutParams(WRAP, dp(48)))
             addView(closeButton(), LinearLayout.LayoutParams(dp(44), dp(48)).apply { rightMargin = -dp(12) })
         }, LinearLayout.LayoutParams(MATCH, dp(52)))
-        updateNote()
         // The slider pads itself by half its handle, so pull it out to line up with the text.
         addView(heroSlider(cfg, value), LinearLayout.LayoutParams(MATCH, dp(44)).apply { leftMargin = -dp(4); rightMargin = -dp(4) })
         val detail = text("", 15f, MUTED).apply { gravity = Gravity.END; minWidth = dp(34) }
@@ -260,6 +279,7 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         }
         var applied = cfg.multiplier
         value.text = "$applied×"
+        multiplier = applied
         return slider("Multiplier", 7, applied - 2, { value.text = "${it + 2}×"; updateNote(it + 2) }) {
             val m = it + 2
             if (m == applied) return@slider
@@ -386,13 +406,18 @@ class ControlBar(private val ctx: Context, private val host: Host) {
         optionsCard?.let { appear(it, open) }
     }
 
-    /** What the multiplier does to a 30 fps game, as far as the screen can show it. */
-    private fun updateNote(multiplier: Int? = null) {
+    /** Says what the big number is. */
+    private fun unitText(cfg: LsfgConfig, size: Float) =
+        text(if (targetsFps(cfg)) (if (wide) "fps" else "Target fps") else if (wide) "frame rate" else "Frame rate", size, if (wide) SOFT else TEXT).apply { maxLines = 1 }
+
+    /** What the number does: to a 30 fps game, as far as the screen can show it. */
+    private fun updateNote(dragged: Int? = null) {
         val cfg = prefs.load()
+        if (dragged != null) multiplier = dragged
         note?.text = when {
             !cfg.lsfgEnabled -> "Paused"
-            targetsFps(cfg) -> "fps target"
-            else -> "30 fps becomes ${(30 * (multiplier ?: cfg.multiplier)).coerceAtMost(host.refreshHz.coerceAtLeast(60))}"
+            targetsFps(cfg) -> if (wide) "target" else "Adds what is missing"
+            else -> "30 → ${(30 * multiplier).coerceAtMost(host.refreshHz.coerceAtLeast(60))} fps"
         }
     }
 
@@ -879,12 +904,13 @@ class ControlBar(private val ctx: Context, private val host: Host) {
 
     private fun text(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(ctx).apply {
         text = s
-        // Follows the phone's text size, up to what still fits on a bar.
-        val scale = ctx.resources.configuration.fontScale.coerceIn(0.85f, 1.2f)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, size * density() * scale)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, size * density() * textScale())
         setTextColor(color)
         if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+
+    /** The phone's text size, up to what still fits on a bar. */
+    private fun textScale() = ctx.resources.configuration.fontScale.coerceIn(0.85f, 1.2f)
 
     private fun row() = LinearLayout(ctx).apply {
         clipChildren = false
