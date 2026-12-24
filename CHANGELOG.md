@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.1.6-dev15
+
+**New**
+- **New in-game bar:** a short bar with Mode, Frame rate, Detail and Model. Tap Frame rate or Detail to open its slider, and tap the game to close the bar.
+- **Fixed or Adaptive in one tap**, right beside the power switch.
+- **Pick your model directly:** LSFG 4, 3.1 or 3.1 Fast.
+- **Menu style:** choose the new Bar or the original side menu (Classic) under Settings > Overlay and touch.
+- **Keep 120 Hz (test):** stops the screen from dropping to 60 Hz when you play with a controller. Needs Shizuku or Root capture, is off by default, and uses more battery.
+- **Setup guide** for new users.
+
+**Better**
+- All options are in four tabs: General, Picture, Timing and Display.
+- Options that need Shizuku show a **Needs Shizuku** tag until it's running, so you can't turn them on by mistake.
+
+**Fixed**
+- Moving an on-screen stick no longer counts as new game frames. It made the real fps too high and motion less smooth.
+- A preset no longer stays marked after you change its settings.
+
+**Known issues**
+- If the camera is completely still, moving an on-screen stick can still make the real fps too high.
+- Short slowdowns when a heavy game already fills the GPU. Setting Detail to 0.25 can help.
+- Without a controller, touch mode still adds ghosting unless you turn on No ghosting in touch mode.
+- Fast camera turns can still blur or break up characters, more so at low frame rates.
+- Only tested on a Galaxy S25. Please report problems in the Issues tab.
+
 ## v0.1.5-dev14
 
 **New**

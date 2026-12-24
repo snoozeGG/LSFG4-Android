@@ -9,9 +9,9 @@ Frame generation for Android games, using the LSFG 4 model from **your own copy*
 > [!WARNING]
 > This is an early build. Expect bugs, and please report them in the [Issues tab](../../issues).
 
-![The Play tab, the in-game menu, its other options and Help in v0.1.5-dev14](docs/screens.png)
+![The Play tab, the in-game bar with its Frame rate slider open, and all options in v0.1.6-dev15](docs/screens.png)
 
-*v0.1.5-dev14: the Play tab, the in-game menu, its other options and Help.*
+*v0.1.6-dev15: the Play tab, the in-game bar, and all its options.*
 
 ## This won't fix a slow game
 
@@ -35,7 +35,8 @@ In Standard capture mode, Android shows its own pop-up about sharing or recordin
 - *Find my settings*: tests a few settings while you play and suggests what your phone can handle
 - *No ghosting in touch mode*, with Shizuku or root
 - *Fix doubled HUD text* (LSFG 4), an early test that is off by default
-- An in-game menu: tap the floating icon to open it, or hold the icon to pause
+- A small in-game bar for the mode, frame rate, detail and model: tap the floating icon to open it, or hold the icon to pause. The original side menu is still there under Settings > Overlay and touch
+- *Keep 120 Hz* (test), with Shizuku or Root capture: stops the screen from dropping to 60 Hz while you play with a controller
 - With a controller and Shizuku or root capture, hold L3 + R3 to open the menu and hide the icon
 
 ## What you need
@@ -116,6 +117,7 @@ For a first try, use LSFG 4, 2× and Medium motion detail, with the game capped 
 - **It can be too heavy for the GPU.** If total fps drops below real fps, set Motion detail to 0.25, use 2×, or switch to 3.1 Fast. Heavy games can still cause short slowdowns.
 - **Added delay.** The app works on a screen capture, so controls feel slower than without it.
 - **Shizuku and banking apps.** Shizuku is optional. It needs Developer options and USB debugging, and some banking and e-wallet apps refuse to open while those are on. If yours does, use Standard capture, or turn Developer options off before you open the bank app. That can stop Shizuku, so you may have to start it again.
+- **Fps counter with on-screen controls.** If the camera is completely still, moving an on-screen stick can make the real fps read too high.
 - **Few phones tested.** If a phone can't run LSFG 4, the app falls back to LSFG 3.1 and tells you.
 
 ## Updates
